@@ -1,0 +1,15 @@
+{
+  "openrgb": {
+    "host": "127.0.0.1",
+    "port": 6742,
+    "device_index": 0,
+    "zone_index": null
+  },
+  "hue": {
+    "address": "REPLACE_WITH_YOUR_HUE_BLE_ADDRESS"
+  },
+  "sync": {
+    "interval_seconds": 1.0,
+    "brightness_scale": 1.0
+  }
+}
