@@ -66,6 +66,16 @@ def _redact(text: str) -> str:
     return _ADDRESS_PATTERN.sub("<address>", text)
 
 
+class _RedactingFilter(logging.Filter):
+    """Redact address-like strings from every record, including third-party ones."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = _redact(str(record.msg))
+        if record.args:
+            record.args = tuple(_redact(str(a)) for a in record.args)
+        return True
+
+
 def _section(data: dict[str, Any], name: str, defaults: dict[str, Any]) -> dict[str, Any]:
     value = data.get(name, {})
     if not isinstance(value, dict):
@@ -252,6 +262,8 @@ def _active_mode_name(device: Any) -> str:
     """Return the name of the device's active OpenRGB mode."""
     if not device.modes:
         return "unknown"
+    if not 0 <= device.active_mode < len(device.modes):
+        return "unknown"
     return device.modes[device.active_mode].name
 
 
@@ -379,6 +391,8 @@ def main() -> None:
     parser.add_argument("--list-devices", action="store_true", help="print every OpenRGB device and zone with its reported color, then exit")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO)
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(_RedactingFilter())
     try:
         config = load_config(args.config)
         if args.list_devices:
