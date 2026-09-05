@@ -12,8 +12,12 @@
 #include <QLabel>
 #include <QVBoxLayout>
 #include <thread>
+#include <vector>
+#include <atomic>
 
 #include "OpenRGBPluginInterface.h"
+#include "HueBLEDevice.h"
+#include "RGBController_HueBLE.h"
 #include "RGBController_HueStub.h"
 
 class OpenRGBHueBLEPlugin : public QObject, public OpenRGBPluginInterface
@@ -30,4 +34,11 @@ public:
     QWidget*            GetWidget() override;
     QMenu*              GetTrayMenu() override;
     void                Unload() override;
+
+private:
+    ResourceManagerInterface*           m_rm = nullptr;
+    std::vector<HueBLEDevice*>          m_devices;
+    std::vector<RGBController_HueBLE*>  m_controllers;
+    std::thread                         m_discovery_thread;
+    std::atomic<bool>                   m_unloading{false};
 };

@@ -4,6 +4,7 @@
 |   Hue BLE OpenRGB plugin (smoke-test stub)                |
 \*---------------------------------------------------------*/
 
+#include <QList>
 #include <cstdio>
 #include "OpenRGBHueBLEPlugin.h"
 
@@ -30,17 +31,43 @@ unsigned int OpenRGBHueBLEPlugin::GetPluginAPIVersion()
 
 void OpenRGBHueBLEPlugin::Load(ResourceManagerInterface* rm)
 {
-    printf("[HueStub] Load() called\n");
+    m_rm = rm;
+
+    printf("[HueBLE] Load() called\n");
     fflush(stdout);
 
-    RGBController* ctrl = new RGBController_HueStub();
+    // Discovery and registration must not run on the Qt UI thread:
+    // registration triggers UpdateDeviceList() and can deadlock there,
+    // and the BlueZ D-Bus calls below block.
+    m_discovery_thread = std::thread([this](){
+        QList<HueBulbInfo> bulbs = HueBLEDevice::discoverPairedBulbs();
 
-    std::thread t([rm, ctrl](){
-        printf("[HueStub] registering controller\n"); fflush(stdout);
-        rm->RegisterRGBController(ctrl);
-        printf("[HueStub] controller registered\n"); fflush(stdout);
+        printf("[HueBLE] discovered %d paired bulb(s)\n", int(bulbs.size()));
+        fflush(stdout);
+
+        for(int i = 0; i < bulbs.size(); i++)
+        {
+            if(m_unloading)
+            {
+                break;
+            }
+
+            HueBLEDevice*         device     = new HueBLEDevice(bulbs[i].path);
+            RGBController_HueBLE* controller = new RGBController_HueBLE(device);
+
+            m_devices.push_back(device);
+            m_controllers.push_back(controller);
+
+            printf("[HueBLE] registering %s\n",
+                   device->redactedId().toUtf8().constData());
+            fflush(stdout);
+
+            m_rm->RegisterRGBController(controller);
+        }
+
+        printf("[HueBLE] registration complete\n");
+        fflush(stdout);
     });
-    t.detach();
 }
 
 QWidget* OpenRGBHueBLEPlugin::GetWidget()
@@ -57,8 +84,42 @@ QMenu* OpenRGBHueBLEPlugin::GetTrayMenu()
     return(nullptr);
 }
 
+// PluginManager calls this and may then dlclose the .so, so nothing of ours may
+// still be running or still registered when this returns. Order matters: join
+// discovery first so the vectors stop growing, then unregister before deleting,
+// then delete each controller (its base destructor joins that controller's own
+// update thread) before the device it points at.
 void OpenRGBHueBLEPlugin::Unload()
 {
-    printf("[HueStub] Unload() called\n");
+    printf("[HueBLE] Unload() called\n");
+    fflush(stdout);
+
+    m_unloading = true;
+
+    if(m_discovery_thread.joinable())
+    {
+        m_discovery_thread.join();
+    }
+
+    for(size_t i = 0; i < m_controllers.size(); i++)
+    {
+        if(m_rm != nullptr)
+        {
+            m_rm->UnregisterRGBController(m_controllers[i]);
+        }
+
+        delete m_controllers[i];
+    }
+
+    m_controllers.clear();
+
+    for(size_t i = 0; i < m_devices.size(); i++)
+    {
+        delete m_devices[i];
+    }
+
+    m_devices.clear();
+
+    printf("[HueBLE] Unload() complete\n");
     fflush(stdout);
 }
