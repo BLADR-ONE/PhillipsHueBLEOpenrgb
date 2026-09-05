@@ -278,6 +278,31 @@ bool HueBLEDevice::setColour(double x, double y, int brightness)
     return writeCharacteristic(EFFECTS_UUID, frame);
 }
 
+// Colour temperature is a DIFFERENT mode from xy colour, not a colour value:
+// the bulb reports 0xFFFF in the temperature field while in colour mode, and
+// 0xFFFF,0xFFFF in the xy field while in white mode. Writing this frame moves
+// the bulb into white mode. Command id 0x03 (length 2) replaces the 0x04
+// (length 4) xy triple, so the frame is 10 bytes rather than 12.
+bool HueBLEDevice::setTemperature(int mireds, int brightness)
+{
+    int t = qBound(153, mireds, 500);
+    int b = qBound(1, brightness, 254);
+
+    quint16 t16 = static_cast<quint16>(t);
+
+    QByteArray frame;
+    frame.reserve(10);
+    frame.append(QByteArray::fromHex("0101"));                    // ONOFF command ID + length
+    frame.append(static_cast<char>(0x01));                         // power on
+    frame.append(QByteArray::fromHex("0201"));                     // BRIGHTNESS command ID + length
+    frame.append(static_cast<char>(b));                            // brightness [1,254]
+    frame.append(QByteArray::fromHex("0302"));                     // TEMPERATURE command ID + length
+    frame.append(static_cast<char>(t16 & 0xFF));                   // mireds low byte (LE)
+    frame.append(static_cast<char>((t16 >> 8) & 0xFF));            // mireds high byte
+
+    return writeCharacteristic(EFFECTS_UUID, frame);
+}
+
 bool HueBLEDevice::setPower(bool on)
 {
     QByteArray frame;

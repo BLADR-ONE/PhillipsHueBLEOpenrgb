@@ -47,6 +47,7 @@ public:
 
     // brightness 1..254; x,y are CIE 1931 in 0.0..1.0
     bool setColour(double x, double y, int brightness);
+    bool setTemperature(int mireds, int brightness);
     bool setPower(bool on);
 
 signals:
