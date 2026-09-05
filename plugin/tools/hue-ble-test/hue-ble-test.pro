@@ -1,0 +1,9 @@
+QT += core dbus
+QT -= gui
+CONFIG += console c++17
+CONFIG -= app_bundle
+TEMPLATE = app
+TARGET = hue-ble-test
+INCLUDEPATH += $$PWD/../../src
+SOURCES += main.cpp $$PWD/../../src/HueBLEDevice.cpp
+HEADERS += $$PWD/../../src/HueBLEDevice.h

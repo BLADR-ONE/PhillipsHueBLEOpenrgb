@@ -1,0 +1,207 @@
+/*---------------------------------------------------------*\
+| main.cpp                                                  |
+|                                                           |
+|   Standalone console harness for HueBLEDevice, so the     |
+|   BlueZ path can be exercised without OpenRGB.            |
+|                                                           |
+|   PRIVACY: a BlueZ object path embeds the bulb's          |
+|   Bluetooth address. Bulbs are selected and reported by   |
+|   list index and name only; HueBulbInfo::path is never    |
+|   printed, nor is anything derived from it.               |
+\*---------------------------------------------------------*/
+
+#include "HueBLEDevice.h"
+
+#include <QCoreApplication>
+#include <QList>
+#include <QString>
+#include <QStringList>
+#include <QTextStream>
+
+namespace
+{
+    QTextStream& out()
+    {
+        static QTextStream s(stdout);
+        return s;
+    }
+
+    QTextStream& err()
+    {
+        static QTextStream s(stderr);
+        return s;
+    }
+
+    int usage()
+    {
+        err() << "Usage: hue-ble-test <command>\n"
+              << "  list                                 list paired Hue bulbs\n"
+              << "  set <index> <x> <y> <brightness>     set CIE x,y (0..1) and brightness (1..254)\n"
+              << "  power <index> <on|off>               switch a bulb on or off\n"
+              << "\n"
+              << "With no arguments, 'list' is run. Bulbs are identified by index only.\n";
+        err().flush();
+        return 2;
+    }
+
+    int commandList()
+    {
+        QList<HueBulbInfo> bulbs = HueBLEDevice::discoverPairedBulbs();
+        if (bulbs.isEmpty())
+        {
+            out() << "No paired Hue bulbs found.\n";
+            out().flush();
+            return 1;
+        }
+
+        for (int i = 0; i < bulbs.size(); i++)
+        {
+            out() << "[" << i << "] " << bulbs.at(i).name << "\n";
+        }
+        out().flush();
+        return 0;
+    }
+
+    // Resolves an index argument against the discovered bulbs. Returns false
+    // and prints a safe (index-only) error if the argument is unusable.
+    bool resolveBulb(const QString& indexArg, HueBulbInfo* bulb)
+    {
+        bool ok = false;
+        int index = indexArg.toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid index: " << indexArg << "\n";
+            err().flush();
+            return false;
+        }
+
+        QList<HueBulbInfo> bulbs = HueBLEDevice::discoverPairedBulbs();
+        if (index < 0 || index >= bulbs.size())
+        {
+            err() << "Index " << index << " out of range (" << bulbs.size() << " bulb(s) found)\n";
+            err().flush();
+            return false;
+        }
+
+        *bulb = bulbs.at(index);
+        return true;
+    }
+
+    int finish(bool succeeded)
+    {
+        if (succeeded)
+        {
+            out() << "OK\n";
+            out().flush();
+            return 0;
+        }
+        err() << "FAILED\n";
+        err().flush();
+        return 1;
+    }
+
+    int commandSet(const QStringList& args)
+    {
+        HueBulbInfo info;
+        if (!resolveBulb(args.at(2), &info))
+        {
+            return 1;
+        }
+
+        bool ok = false;
+        double x = args.at(3).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid x: " << args.at(3) << "\n";
+            err().flush();
+            return 1;
+        }
+        double y = args.at(4).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid y: " << args.at(4) << "\n";
+            err().flush();
+            return 1;
+        }
+        int brightness = args.at(5).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid brightness: " << args.at(5) << "\n";
+            err().flush();
+            return 1;
+        }
+
+        HueBLEDevice device(info.path);
+        QObject::connect(&device, &HueBLEDevice::errorOccurred,
+                         [](const QString& message)
+                         {
+                             err() << message << "\n";
+                             err().flush();
+                         });
+
+        bool connected = device.connectToBulb();
+        bool applied = device.setColour(x, y, brightness);
+        device.disconnectFromBulb();
+
+        return finish(connected && applied);
+    }
+
+    int commandPower(const QStringList& args)
+    {
+        QString state = args.at(3);
+        if (state != "on" && state != "off")
+        {
+            err() << "Invalid power state: " << state << "\n";
+            err().flush();
+            return 1;
+        }
+
+        HueBulbInfo info;
+        if (!resolveBulb(args.at(2), &info))
+        {
+            return 1;
+        }
+
+        HueBLEDevice device(info.path);
+        QObject::connect(&device, &HueBLEDevice::errorOccurred,
+                         [](const QString& message)
+                         {
+                             err() << message << "\n";
+                             err().flush();
+                         });
+
+        bool connected = device.connectToBulb();
+        bool applied = device.setPower(state == "on");
+        device.disconnectFromBulb();
+
+        return finish(connected && applied);
+    }
+}
+
+int main(int argc, char* argv[])
+{
+    QCoreApplication app(argc, argv);
+    QStringList args = QCoreApplication::arguments();
+
+    if (args.size() < 2)
+    {
+        return commandList();
+    }
+
+    QString command = args.at(1);
+
+    if (command == "list" && args.size() == 2)
+    {
+        return commandList();
+    }
+    if (command == "set" && args.size() == 6)
+    {
+        return commandSet(args);
+    }
+    if (command == "power" && args.size() == 4)
+    {
+        return commandPower(args);
+    }
+
+    return usage();
+}
