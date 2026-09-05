@@ -4,9 +4,27 @@
 #include <QByteArray>
 #include <QList>
 
+// Wraps a BlueZ device object path, which embeds the bulb's Bluetooth
+// address. It deliberately has no implicit conversion to QString and no
+// QDebug streaming operator, so printing or logging one fails to compile
+// rather than leaking an address at runtime. Call value() only when
+// handing the path to D-Bus.
+class DevicePath
+{
+public:
+    DevicePath() = default;
+    explicit DevicePath(const QString& path) : m_path(path) {}
+
+    const QString& value() const { return m_path; }
+    bool isEmpty() const { return m_path.isEmpty(); }
+
+private:
+    QString m_path;
+};
+
 struct HueBulbInfo
 {
-    QString path;   // BlueZ device object path — CONTAINS AN ADDRESS, never log
+    DevicePath path;   // BlueZ device object path — CONTAINS AN ADDRESS; the type makes printing it a compile error
     QString name;   // human-readable bulb name, safe to log
 };
 
@@ -14,7 +32,7 @@ class HueBLEDevice : public QObject
 {
     Q_OBJECT
 public:
-    explicit HueBLEDevice(const QString& devicePath, QObject* parent = nullptr);
+    explicit HueBLEDevice(const DevicePath& devicePath, QObject* parent = nullptr);
     ~HueBLEDevice() override;
 
     // Paired devices that advertise the Hue identifier 0000fe0f-0000-1000-8000-00805f9b34fb

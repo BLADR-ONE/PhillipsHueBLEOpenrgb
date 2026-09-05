@@ -13,6 +13,7 @@
 #include "HueBLEDevice.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -38,6 +39,7 @@ namespace
               << "  list                                 list paired Hue bulbs\n"
               << "  set <index> <x> <y> <brightness>     set CIE x,y (0..1) and brightness (1..254)\n"
               << "  power <index> <on|off>               switch a bulb on or off\n"
+              << "  bench <index> <count>                time <count> writes on one connection\n"
               << "\n"
               << "With no arguments, 'list' is run. Bulbs are identified by index only.\n";
         err().flush();
@@ -139,11 +141,15 @@ namespace
                              err().flush();
                          });
 
-        bool connected = device.connectToBulb();
+        if (!device.connectToBulb())
+        {
+            return finish(false);
+        }
+
         bool applied = device.setColour(x, y, brightness);
         device.disconnectFromBulb();
 
-        return finish(connected && applied);
+        return finish(applied);
     }
 
     int commandPower(const QStringList& args)
@@ -170,11 +176,74 @@ namespace
                              err().flush();
                          });
 
-        bool connected = device.connectToBulb();
+        if (!device.connectToBulb())
+        {
+            return finish(false);
+        }
+
         bool applied = device.setPower(state == "on");
         device.disconnectFromBulb();
 
-        return finish(connected && applied);
+        return finish(applied);
+    }
+
+    int commandBench(const QStringList& args)
+    {
+        HueBulbInfo info;
+        if (!resolveBulb(args.at(2), &info))
+        {
+            return 1;
+        }
+
+        bool ok = false;
+        int count = args.at(3).toInt(&ok);
+        if (!ok || count < 1 || count > 50)
+        {
+            err() << "Invalid count: " << args.at(3) << " (expected 1..50)\n";
+            err().flush();
+            return 1;
+        }
+
+        HueBLEDevice device(info.path);
+        QObject::connect(&device, &HueBLEDevice::errorOccurred,
+                         [](const QString& message)
+                         {
+                             err() << message << "\n";
+                             err().flush();
+                         });
+
+        QElapsedTimer connectTimer;
+        connectTimer.start();
+        if (!device.connectToBulb())
+        {
+            return finish(false);
+        }
+        out() << "connect: " << connectTimer.elapsed() << " ms\n";
+        out().flush();
+
+        int failures = 0;
+        for (int i = 0; i < count; i++)
+        {
+            // Sweep x across the gamut so each write is a distinct colour and
+            // the bulb is visibly doing work rather than repeating one value.
+            double x = 0.20 + (0.40 * i) / (count > 1 ? count - 1 : 1);
+
+            QElapsedTimer writeTimer;
+            writeTimer.start();
+            bool applied = device.setColour(x, 0.33, 128);
+            qint64 elapsed = writeTimer.elapsed();
+
+            out() << "write " << i << ": " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
+            out().flush();
+
+            if (!applied)
+            {
+                failures++;
+            }
+        }
+
+        device.disconnectFromBulb();
+        return finish(failures == 0);
     }
 }
 
@@ -201,6 +270,10 @@ int main(int argc, char* argv[])
     if (command == "power" && args.size() == 4)
     {
         return commandPower(args);
+    }
+    if (command == "bench" && args.size() == 4)
+    {
+        return commandBench(args);
     }
 
     return usage();

@@ -88,11 +88,11 @@ namespace
     }
 }
 
-HueBLEDevice::HueBLEDevice(const QString& devicePath, QObject* parent)
+HueBLEDevice::HueBLEDevice(const DevicePath& devicePath, QObject* parent)
     : QObject(parent)
-    , m_devicePath(devicePath)
+    , m_devicePath(devicePath.value())
     , m_redactedId("bulb-"
-        + QString(QCryptographicHash::hash(devicePath.toUtf8(),
+        + QString(QCryptographicHash::hash(devicePath.value().toUtf8(),
             QCryptographicHash::Sha256).toHex().left(4)))
 {
     QVariant nameValue = getProperty(m_devicePath, "org.bluez.Device1", "Name");
@@ -152,7 +152,7 @@ QList<HueBulbInfo> HueBLEDevice::discoverPairedBulbs()
         }
 
         HueBulbInfo bulb;
-        bulb.path = it.key().path();
+        bulb.path = DevicePath(it.key().path());
         bulb.name = deviceProps.value("Name").toString();
         bulbs.append(bulb);
     }
