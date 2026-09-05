@@ -128,6 +128,9 @@ hue-ble-probe --debug discover
 - Do not run multiple programs that control the same bulb simultaneously.
 - A connection or pairing failure is expected if the bulb is out of range or
   not in pairing mode. Retry only after correcting that condition.
+- The sync service masks Bluetooth and MAC addresses as `<address>` in its log
+  output and error messages, so logs and debug output can be shared without
+  exposing a bulb's address.
 
 ## OpenRGB-To-Hue Sync
 
@@ -136,13 +139,17 @@ the result to one direct-BLE Hue bulb. A black average switches the bulb off.
 For other colors, the service converts sRGB to CIE 1931 xy and uses the largest
 RGB channel as the Hue brightness.
 
-OpenRGB must be running with its SDK server enabled. Start it with the server
-flag, then use its Devices page to identify the zero-based device and optional
-zone index you want to mirror:
+OpenRGB must be running with its SDK server enabled:
 
 ```bash
 openrgb --server
 ```
+
+**Linux workaround (confirmed):** if `openrgb --server` crashes during startup
+or prints a failed local connection attempt, use `openrgb --server --noautoconnect`
+instead. This starts the SDK server without first trying to connect as an SDK
+client. **Confirmed:** the workaround started successfully, listened on port 6742,
+and remained stable for at least 150 seconds.
 
 Create a local configuration from the safe placeholder file. Do not commit the
 copy: it contains the local Bluetooth address of your bulb.
@@ -152,12 +159,72 @@ cp config.example.json config.json
 ```
 
 Set `hue.address` in `config.json` to the address printed by `hue-ble-probe
-discover`. Set `openrgb.device_index` to the source device. Leave
-`openrgb.zone_index` as `null` to average all LEDs in that device, or choose a
-zero-based zone index to average only that zone. `brightness_scale` is a value
+discover`.
+
+Then list every source OpenRGB reports, with what each one currently
+averages:
+
+```bash
+.venv/bin/hue-openrgb-sync --config config.json --list-devices
+```
+
+Example output:
+
+```
+device 0: 'Sapphire Radeon RX 7900 XTX Nitro+' leds=1 zones=1 mode='Static' average=(255, 0, 0)
+  zone 0: 'GPU Zone' leds=1 average=(255, 0, 0)
+device 1: 'ROYUAN Gaming Keyboard' leds=1 zones=1 mode='Direct' average=(0, 0, 0)
+  zone 0: 'Keyboard' leds=1 average=(0, 0, 0)
+device 2: 'G502 LIGHTSPEED Wireless Gaming Mouse' leds=1 zones=1 mode='Static' average=(0, 255, 255)
+  zone 0: 'Primary Zone' leds=1 average=(0, 255, 255)
+```
+
+`mode='...'` is the device's active OpenRGB mode. If it is not `Static` or
+`Direct`, a warning line follows the device line, before its zone lines:
+
+```
+  ! mode 'Rainbow Wave' is not a direct-colour mode; the reported colour may not match what the device displays
+```
+
+A device that reports no modes at all renders `mode='unknown'` and also warns.
+
+`average=none` means the device or zone reports no LED colors at all, while
+`average=(0, 0, 0)` means it reports black — which the service correctly
+translates to switching the bulb off. Keeping those two apart matters: a bulb
+that "stays off after a successful command" is usually an OpenRGB source
+reporting black, not a Bluetooth failure.
+
+If the bulb is instead stuck on one colour, check the source device's mode in
+`--list-devices`. An effect mode reports a fixed colour regardless of what the
+device actually displays, and OpenRGB silently discards colour writes to a
+device in an effect mode. Set the device to `Static` or `Direct` in OpenRGB.
+
+Choose the device to mirror by putting its name into
+`openrgb.device_name`, copied verbatim from `--list-devices`. Set
+`openrgb.zone_name` the same way to average only one zone, or leave it as
+`null` to average all LEDs in the device. When a name is set, it takes
+precedence over the corresponding index key, which is ignored; matching is
+exact and case-sensitive, and a name that matches no device, or more than one,
+is an error that names the available devices. Names are preferred for a
+durable configuration, because OpenRGB controller indices shift whenever
+devices are added, removed, or re-detected — an index-pinned config can
+silently start mirroring the wrong device. The `device_index` and
+`zone_index` keys remain as the alternative. `brightness_scale` is a value
 greater than zero and at most one.
 
-Run one update first. This changes the bulb if the OpenRGB source is not black:
+Confirm the source reads the way you expect, without touching the bulb:
+
+```bash
+.venv/bin/hue-openrgb-sync --config config.json --once --dry-run
+```
+
+This connects to the OpenRGB SDK server, reads the configured source, and logs
+the averaged source RGB and the Hue target it would apply, at INFO level. It
+never connects to or writes to the bulb. Without `--once` it reports on every
+poll, including when the target has not changed.
+
+Then run one real update. This changes the bulb if the OpenRGB source is not
+black:
 
 ```bash
 .venv/bin/hue-openrgb-sync --config config.json --once
@@ -173,3 +240,26 @@ The service polls OpenRGB once per `interval_seconds` and skips consecutive
 identical Hue targets, so it does not send redundant BLE writes. Start with the
 default one-second interval. This is intentionally not a high-frame-rate
 ambient-lighting system.
+
+## Linux Validation
+
+Before running the service on Linux, verify that BlueZ is active, an adapter is
+available, and the desktop session has a D-Bus session bus:
+
+```bash
+systemctl is-active bluetooth
+bluetoothctl show
+test -n "$DBUS_SESSION_BUS_ADDRESS"
+```
+
+These commands are read-only. A usable OpenRGB source must expose at least one
+LED color through its SDK device or selected zone. Otherwise the sync command
+exits with `OpenRGB source has no LED colors` without sending a bulb update.
+
+A sustained continuous run against a real source has been done: roughly 100 s at
+the default one-second interval, during which the bulb followed three live
+colour changes with no errors. That is a successful smoke test, not proof of
+long-running stability. Still unverified: reliability over hours, and reconnect
+behaviour after the bulb goes out of range. The service deliberately uses only
+cross-platform Python, OpenRGB SDK, and BLE library interfaces so the Windows
+validation can use the same code path.

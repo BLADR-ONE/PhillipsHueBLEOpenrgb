@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import logging
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,8 @@ DEFAULT_CONFIG: dict[str, dict[str, Any]] = {
         "port": 6742,
         "device_index": 0,
         "zone_index": None,
+        "device_name": None,
+        "zone_name": None,
     },
     "sync": {"interval_seconds": 1.0, "brightness_scale": 1.0},
 }
@@ -33,6 +36,8 @@ class SyncConfig:
     hue_address: str
     interval_seconds: float
     brightness_scale: float
+    device_name: str | None = None
+    zone_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +53,17 @@ class TargetState:
 
 def _is_integer(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+_ADDRESS_PATTERN = re.compile(
+    r"\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\b"
+    r"|\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b"
+)
+
+
+def _redact(text: str) -> str:
+    """Mask Bluetooth and MAC addresses so they never reach a log or the console."""
+    return _ADDRESS_PATTERN.sub("<address>", text)
 
 
 def _section(data: dict[str, Any], name: str, defaults: dict[str, Any]) -> dict[str, Any]:
@@ -94,6 +110,14 @@ def validate_config(data: Any) -> SyncConfig:
     if zone_index is not None and (not _is_integer(zone_index) or zone_index < 0):
         raise ValueError("'openrgb.zone_index' must be null or a non-negative integer")
 
+    device_name = openrgb["device_name"]
+    if device_name is not None and (not isinstance(device_name, str) or not device_name.strip()):
+        raise ValueError("'openrgb.device_name' must be null or a non-empty string")
+
+    zone_name = openrgb["zone_name"]
+    if zone_name is not None and (not isinstance(zone_name, str) or not zone_name.strip()):
+        raise ValueError("'openrgb.zone_name' must be null or a non-empty string")
+
     address = hue.get("address")
     if not isinstance(address, str) or not address.strip():
         raise ValueError("'hue.address' must be a non-empty string")
@@ -118,6 +142,8 @@ def validate_config(data: Any) -> SyncConfig:
         hue_address=address.strip(),
         interval_seconds=float(interval),
         brightness_scale=float(brightness_scale),
+        device_name=device_name.strip() if device_name else None,
+        zone_name=zone_name.strip() if zone_name else None,
     )
 
 
@@ -166,28 +192,101 @@ def rgb_to_target(rgb: tuple[int, int, int], brightness_scale: float) -> TargetS
     return TargetState(x=round(x / total, 6), y=round(y / total, 6), brightness=brightness)
 
 
+def _select_named(items: list[Any], name: str, kind: str) -> Any:
+    """Return the single item whose name matches, or raise a clear ValueError."""
+    matches = [item for item in items if item.name == name]
+    if not matches:
+        available = ", ".join(repr(item.name) for item in items)
+        raise ValueError(f"OpenRGB {kind} named {name!r} was not found; available: {available}")
+    if len(matches) > 1:
+        raise ValueError(
+            f"OpenRGB {kind} name {name!r} matched {len(matches)} entries; "
+            f"clear {kind}_name and use an index instead"
+        )
+    return matches[0]
+
+
 def source_colors(client: Any, config: SyncConfig) -> list[tuple[int, int, int]]:
     """Refresh and read configured OpenRGB device or zone colors."""
     client.update()
     devices = client.devices
-    if config.device_index >= len(devices):
-        raise ValueError(
-            f"OpenRGB device index {config.device_index} is unavailable; found {len(devices)} devices"
-        )
-    device = devices[config.device_index]
-    colors = device.colors
-    if config.zone_index is not None:
+    if config.device_name is not None:
+        device = _select_named(devices, config.device_name, "device")
+    else:
+        if config.device_index >= len(devices):
+            raise ValueError(
+                f"OpenRGB device index {config.device_index} is unavailable; found {len(devices)} devices"
+            )
+        device = devices[config.device_index]
+    if config.zone_name is not None:
+        colors = _select_named(device.zones, config.zone_name, "zone").colors
+    elif config.zone_index is not None:
         if config.zone_index >= len(device.zones):
             raise ValueError(
                 f"OpenRGB zone index {config.zone_index} is unavailable for device {device.name!r}"
             )
         colors = device.zones[config.zone_index].colors
+    else:
+        colors = device.colors
     result = []
     for color in colors:
         result.append((color.red, color.green, color.blue))
     if not result:
         raise ValueError("OpenRGB source has no LED colors")
+    if config.zone_name is not None:
+        zone_label = config.zone_name
+    elif config.zone_index is not None:
+        zone_label = str(config.zone_index)
+    else:
+        zone_label = "all"
+    LOGGER.debug(
+        "OpenRGB source device %r zone %s reported %d colors",
+        device.name,
+        zone_label,
+        len(result),
+    )
     return result
+
+
+def _active_mode_name(device: Any) -> str:
+    """Return the name of the device's active OpenRGB mode."""
+    if not device.modes:
+        return "unknown"
+    return device.modes[device.active_mode].name
+
+
+def describe_sources(client: Any) -> list[str]:
+    """Return one text line per OpenRGB device, with an indented line per zone."""
+    lines: list[str] = []
+    for i, device in enumerate(client.devices):
+        device_colors = [(c.red, c.green, c.blue) for c in device.colors]
+        device_average = average_rgb(device_colors) if device_colors else None
+        average = f"average={device_average}" if device_colors else "average=none"
+        mode = _active_mode_name(device)
+        lines.append(
+            f"device {i}: {device.name!r} leds={len(device_colors)} zones={len(device.zones)} mode={mode!r} {average}"
+        )
+        if mode.lower() not in {"static", "direct"}:
+            lines.append(
+                f"  ! mode {mode!r} is not a direct-colour mode; "
+                f"the reported colour may not match what the device displays"
+            )
+        for j, zone in enumerate(device.zones):
+            zone_colors = [(c.red, c.green, c.blue) for c in zone.colors]
+            zone_average = average_rgb(zone_colors) if zone_colors else None
+            zone_average_text = f"average={zone_average}" if zone_colors else "average=none"
+            lines.append(f"  zone {j}: {zone.name!r} leds={len(zone_colors)} {zone_average_text}")
+    return lines
+
+
+def run_list_devices(config: SyncConfig) -> None:
+    """Print every OpenRGB source without touching Bluetooth."""
+    from openrgb import OpenRGBClient
+
+    client = OpenRGBClient(config.openrgb_host, config.openrgb_port)
+    client.update()
+    for line in describe_sources(client):
+        print(line)
 
 
 async def _create_hue_light(address: str) -> Any:
@@ -196,18 +295,38 @@ async def _create_hue_light(address: str) -> Any:
 
     device = await BleakScanner.find_device_by_address(address, timeout=10.0)
     if device is None:
-        raise RuntimeError(f"Hue bulb {address!r} was not found")
+        raise RuntimeError("The configured Hue bulb was not found")
     light = HueBLE.HueBleLight(device)
     await light.connect()
     return light
 
 
-async def sync_once(client: Any, config: SyncConfig, light: Any | None, previous: TargetState | None) -> tuple[Any | None, TargetState]:
+def describe_target(target: TargetState) -> str:
+    """Return a short human-readable description of a Hue target state."""
+    if target.is_off:
+        return "off"
+    return f"xy=({target.x}, {target.y}) brightness={target.brightness}"
+
+
+async def sync_once(
+    client: Any,
+    config: SyncConfig,
+    light: Any | None,
+    previous: TargetState | None,
+    dry_run: bool = False,
+) -> tuple[Any | None, TargetState]:
     """Read one OpenRGB target and update Hue only when it changed."""
-    target = rgb_to_target(average_rgb(source_colors(client, config)), config.brightness_scale)
+    rgb = average_rgb(source_colors(client, config))
+    target = rgb_to_target(rgb, config.brightness_scale)
+    LOGGER.debug("Averaged source RGB %s -> %s", rgb, describe_target(target))
+    if dry_run:
+        LOGGER.info("dry-run: source RGB %s -> %s", rgb, describe_target(target))
+        return light, target
     if target == previous:
+        LOGGER.debug("Target unchanged; skipping Hue write")
         return light, target
 
+    LOGGER.info("Applying Hue target: %s", describe_target(target))
     if light is None:
         light = await _create_hue_light(config.hue_address)
     if target.is_off:
@@ -221,7 +340,7 @@ async def sync_once(client: Any, config: SyncConfig, light: Any | None, previous
     return light, target
 
 
-async def run(config: SyncConfig, once: bool) -> None:
+async def run(config: SyncConfig, once: bool, dry_run: bool = False) -> None:
     """Run the sync service until interrupted, or once when requested."""
     from openrgb import OpenRGBClient
 
@@ -233,16 +352,16 @@ async def run(config: SyncConfig, once: bool) -> None:
             if client is None:
                 client = OpenRGBClient(config.openrgb_host, config.openrgb_port)
                 LOGGER.info("Connected to OpenRGB at %s:%d", config.openrgb_host, config.openrgb_port)
-            light, previous = await sync_once(client, config, light, previous)
+            light, previous = await sync_once(client, config, light, previous, dry_run)
             if once:
                 return
         except Exception as error:
-            LOGGER.error("Sync iteration failed: %s", error)
+            LOGGER.error("Sync iteration failed: %s", _redact(str(error)))
             if light is not None:
                 try:
                     await light.disconnect()
-                except Exception:
-                    LOGGER.debug("Hue disconnect after error failed", exc_info=True)
+                except Exception as disconnect_error:
+                    LOGGER.debug("Hue disconnect after error failed: %s", _redact(str(disconnect_error)))
             client = None
             light = None
             previous = None
@@ -256,14 +375,20 @@ def main() -> None:
     parser.add_argument("--config", required=True, type=Path, help="path to a JSON configuration file")
     parser.add_argument("--once", action="store_true", help="process one source state and exit")
     parser.add_argument("--debug", action="store_true", help="enable verbose logs")
+    parser.add_argument("--dry-run", action="store_true", help="report the source color and Hue target without connecting to the bulb")
+    parser.add_argument("--list-devices", action="store_true", help="print every OpenRGB device and zone with its reported color, then exit")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO)
     try:
-        asyncio.run(run(load_config(args.config), args.once))
+        config = load_config(args.config)
+        if args.list_devices:
+            run_list_devices(config)
+            return
+        asyncio.run(run(config, args.once, args.dry_run))
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except Exception as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {_redact(str(error))}", file=sys.stderr)
         raise SystemExit(1) from error
 
 
