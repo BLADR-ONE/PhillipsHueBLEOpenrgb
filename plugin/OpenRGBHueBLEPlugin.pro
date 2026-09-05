@@ -1,0 +1,8 @@
+QT          += core gui widgets
+TEMPLATE     = lib
+CONFIG      += plugin silent c++17
+TARGET       = OpenRGBHueBLEPlugin
+INCLUDEPATH += OpenRGB/ OpenRGB/RGBController OpenRGB/dependencies/json OpenRGB/i2c_smbus
+HEADERS     += src/OpenRGBHueBLEPlugin.h src/RGBController_HueStub.h
+SOURCES     += src/OpenRGBHueBLEPlugin.cpp src/RGBController_HueStub.cpp \
+               OpenRGB/RGBController/RGBController.cpp

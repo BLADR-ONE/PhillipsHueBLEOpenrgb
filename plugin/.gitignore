@@ -1,0 +1,6 @@
+Makefile
+*.o
+moc_*.cpp
+moc_predefs.h
+.qmake.stash
+*.so
