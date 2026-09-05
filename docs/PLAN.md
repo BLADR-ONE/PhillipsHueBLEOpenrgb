@@ -38,7 +38,7 @@ the final dependency because the native OpenRGB integration will be C++.
 
 ## Validated Hardware
 
-Verified facts from `log.txt`:
+Verified facts from the BLE debug probe capture:
 
 - **OS / stack:** Linux with BlueZ; onboard Bluetooth adapter.
 - **Bulb:** Philips Hue bulb named **Birou**, model **440400982842**, firmware
@@ -53,9 +53,41 @@ Verified facts from `log.txt`:
   `0.31286 / 0.32912` (expected device quantization).
 - **Untested:** Write controls beyond the approved test remain untested.
 
+## Hardware Validation
+
+End-to-end run against a real Philips Hue BLE bulb and a real OpenRGB server
+on Linux (CachyOS), with `openrgb --server --noautoconnect` running
+throughout. The OpenRGB SDK Server was confirmed online and the service
+connected using the `openrgb-python` protocol version 4.
+
+- `--list-devices` worked; it correctly showed a device reporting black.
+- `--once --dry-run` on a black source produced target `off` with no Bluetooth
+  traffic.
+- `--once` on a white source drove the bulb to white, visually confirmed by the
+  user.
+- Continuous run, roughly 100 s at a 1 s poll interval: the bulb followed three
+  live colour changes (green, blue, red), visually confirmed by the user.
+  Exactly 4 applied writes and 90 `Target unchanged` dedup suppressions across
+  94 poll cycles. Zero errors, warnings, or tracebacks; clean exit.
+- The applied targets were `xy=(0.64, 0.33)` red, `xy=(0.3, 0.6)` green, and
+  `xy=(0.15, 0.06)` blue. These match the published CIE 1931 chromaticities of
+  the sRGB primaries, which is independent evidence that `rgb_to_target` is
+  correct.
+
+This is a successful smoke test, not proof of long-running stability.
+
+Validation commands and their outcomes:
+
+| Command | Outcome |
+|---------|---------|
+| `python -m pytest tests/ -v` (54 tests) | All 54 passed |
+| `python -m compileall src/` | Compiled successfully |
+| `hue-openrgb-sync --help` | Help text displayed |
+| `pip install -e .` (editable install) | Package installed |
+
 ## Phases
 
-### 1. BLE Capability Probe
+### 1. BLE Capability Probe (done)
 
 Create a Python CLI that:
 
@@ -67,7 +99,7 @@ Create a Python CLI that:
 This verifies that the laptop adapter, OS Bluetooth stack, bulb model, and
 firmware work together before OpenRGB integration is added.
 
-### 2. OpenRGB-to-Hue Proof of Concept
+### 2. OpenRGB-to-Hue Proof of Concept (done)
 
 Create a Python process that:
 
@@ -130,6 +162,13 @@ acceptance.
 - Hue bulbs have different color gamuts. Initially allow bulbs to clamp
   out-of-gamut xy values; add per-model gamut handling after the initial
   end-to-end path is reliable.
+- **Coarse OpenRGB color granularity** — the three validated sources (a
+  Sapphire Radeon RX 7900 XTX Nitro+, a ROYUAN Gaming Keyboard, and a G502
+  LIGHTSPEED Wireless Gaming Mouse) each expose only 1 LED in 1 zone, so
+  zone-level and per-LED averaging are untested.
+- **No multi-bulb support** — the service targets one bulb.
+- **No bidirectional feedback** — bulb state is never read back.
+- **No native OpenRGB integration** — the bridge runs as a standalone service.
 
 ## Open Decision
 
@@ -138,3 +177,14 @@ Choose the intended final distribution:
 1. A separately installed OpenRGB plugin that exposes Hue bulbs as virtual
    controllers.
 2. An upstream OpenRGB controller for first-class device support.
+
+## Next Steps
+
+1. Finish the remaining Linux proof-of-concept validation: reconnect behavior
+   after the bulb goes out of range, and a long-duration run. Discovery, color
+   accuracy, and short sustained updates are already done.
+2. Validate the same Python proof of concept on Windows with Bleak's WinRT
+   backend.
+3. Choose the final distribution before native work: separately installed
+   OpenRGB plugin or upstream OpenRGB controller.
+4. Implement the selected native OpenRGB integration using Qt Bluetooth.

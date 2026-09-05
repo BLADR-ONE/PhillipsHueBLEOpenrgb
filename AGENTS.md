@@ -3,7 +3,7 @@
 ## Delegation Problem Recording
 
 Agents working in this repository **must** record delegation and workhorse-handoff
-problems in `ACTIVE_DELEGATION_PROBLEMS.md`. Log entries are required for:
+problems in `docs/DELEGATION.md`. Log entries are required for:
 
 - Empty task results (no usable output, evidence, or handoff returned).
 - Failed evidence collection (tools fail to produce or deliver required output).
@@ -16,7 +16,7 @@ Each entry **must** include:
 
 ## Prohibited Content
 
-Do **not** record the following in `ACTIVE_DELEGATION_PROBLEMS.md`:
+Do **not** record the following in `docs/DELEGATION.md`:
 
 - Credentials, tokens, secrets, or keys.
 - Personal data of any kind.

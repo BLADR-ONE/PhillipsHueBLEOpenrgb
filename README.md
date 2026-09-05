@@ -5,7 +5,7 @@ Bluetooth-capable Philips Hue lights for OpenRGB. It does not use a Hue Bridge.
 
 The current milestone includes a Python hardware probe and a one-way
 OpenRGB-to-Hue sync service. The longer-term direction is a native OpenRGB
-plugin or controller; see `Plan.MD`.
+plugin or controller; see `docs/PLAN.md`.
 
 ## Requirements
 
