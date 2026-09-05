@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,8 @@ from unittest import mock
 from hue_openrgb.sync import (
     SyncConfig,
     TargetState,
+    _RedactingFilter,
+    _active_mode_name,
     _create_hue_light,
     _redact,
     describe_sources,
@@ -533,6 +536,18 @@ class DescribeSourcesTests(unittest.TestCase):
             ],
         )
 
+    def test_negative_active_mode_is_unknown(self) -> None:
+        device = DescribeDevice()
+        device.modes = [Mode("Direct"), Mode("Breathing")]
+        device.active_mode = -1
+        self.assertEqual(_active_mode_name(device), "unknown")
+
+    def test_out_of_range_active_mode_is_unknown(self) -> None:
+        device = DescribeDevice()
+        device.modes = [Mode("Direct"), Mode("Breathing")]
+        device.active_mode = 5
+        self.assertEqual(_active_mode_name(device), "unknown")
+
 
 
 from unittest import mock
@@ -568,6 +583,29 @@ class RedactionTests(unittest.TestCase):
             _redact("Aa:bb:cC:Dd:eE:ff lost then 12345678-1234-5678-1234-567812345678 lost"),
             "<address> lost then <address> lost",
         )
+
+
+class RedactingFilterTests(unittest.TestCase):
+    def _make_record(self, msg: object, args: object = None) -> logging.LogRecord:
+        return logging.LogRecord("bleak", logging.INFO, "bleak.py", 1, msg, args, None)
+
+    def test_filter_redacts_address_in_message(self) -> None:
+        record = self._make_record("Hue bulb 'AA:BB:CC:DD:EE:FF' was not found")
+        self.assertTrue(_RedactingFilter().filter(record))
+        self.assertNotIn("AA:BB:CC:DD:EE:FF", record.msg)
+        self.assertIn("<address>", record.msg)
+
+    def test_filter_redacts_lazy_percent_s_argument(self) -> None:
+        record = self._make_record("Connecting to device @ %s", ("AA:BB:CC:DD:EE:FF",))
+        self.assertTrue(_RedactingFilter().filter(record))
+        self.assertNotIn("AA:BB:CC:DD:EE:FF", record.getMessage())
+        self.assertIn("<address>", record.getMessage())
+
+    def test_filter_returns_true_and_leaves_clean_record_unchanged(self) -> None:
+        record = self._make_record("Sync iteration failed: no LED colors", ("Keyboard",))
+        self.assertTrue(_RedactingFilter().filter(record))
+        self.assertEqual(record.msg, "Sync iteration failed: no LED colors")
+        self.assertEqual(record.args, ("Keyboard",))
 
 
 class FailingOpenRGBClient:
