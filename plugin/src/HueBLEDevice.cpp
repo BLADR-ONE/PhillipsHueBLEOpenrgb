@@ -21,6 +21,7 @@
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDBusReply>
+#include <QDBusVariant>
 #include <QVariantMap>
 
 namespace
@@ -46,13 +47,23 @@ namespace
         return QString();
     }
 
-    QDBusMessage getProperty(const QString& objectPath,
-                             const QString& interfaceName,
-                             const QString& propertyName)
+    // Reads one property through org.freedesktop.DBus.Properties.Get.
+    // That call returns a D-Bus variant wrapping the value, so the inner
+    // variant must be unwrapped; reading the outer one yields a default-
+    // constructed value for every property. Returns an invalid QVariant
+    // if the call fails.
+    QVariant getProperty(const QString& objectPath,
+                         const QString& interfaceName,
+                         const QString& propertyName)
     {
         QDBusInterface props("org.bluez", objectPath, PROPS_IFACE,
                              QDBusConnection::systemBus());
-        return props.call("Get", interfaceName, propertyName);
+        QDBusMessage reply = props.call("Get", interfaceName, propertyName);
+        if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().isEmpty())
+        {
+            return QVariant();
+        }
+        return qvariant_cast<QDBusVariant>(reply.arguments().at(0)).variant();
     }
 
     // Calls GetManagedObjects on "/" of org.bluez; false on any failure.
@@ -84,10 +95,10 @@ HueBLEDevice::HueBLEDevice(const QString& devicePath, QObject* parent)
         + QString(QCryptographicHash::hash(devicePath.toUtf8(),
             QCryptographicHash::Sha256).toHex().left(4)))
 {
-    QDBusMessage nameReply = getProperty(m_devicePath, "org.bluez.Device1", "Name");
-    if (nameReply.type() != QDBusMessage::ErrorMessage && !nameReply.arguments().isEmpty())
+    QVariant nameValue = getProperty(m_devicePath, "org.bluez.Device1", "Name");
+    if (nameValue.isValid())
     {
-        m_name = nameReply.arguments().at(0).toString();
+        m_name = nameValue.toString();
     }
 }
 
@@ -165,12 +176,8 @@ bool HueBLEDevice::isConnected() const
     {
         return false;
     }
-    QDBusMessage r = getProperty(m_devicePath, "org.bluez.Device1", "Connected");
-    if (r.type() == QDBusMessage::ErrorMessage || r.arguments().isEmpty())
-    {
-        return false;
-    }
-    return r.arguments().at(0).toBool();
+    QVariant connectedValue = getProperty(m_devicePath, "org.bluez.Device1", "Connected");
+    return connectedValue.isValid() && connectedValue.toBool();
 }
 
 bool HueBLEDevice::connectToBulb()
@@ -193,11 +200,8 @@ bool HueBLEDevice::connectToBulb()
         return false;
     }
 
-    QDBusMessage connected =
-        getProperty(m_devicePath, "org.bluez.Device1", "Connected");
-    if (connected.type() != QDBusMessage::ErrorMessage
-        && !connected.arguments().isEmpty()
-        && connected.arguments().at(0).toBool())
+    QVariant connectedValue = getProperty(m_devicePath, "org.bluez.Device1", "Connected");
+    if (connectedValue.isValid() && connectedValue.toBool())
     {
         return true;
     }
