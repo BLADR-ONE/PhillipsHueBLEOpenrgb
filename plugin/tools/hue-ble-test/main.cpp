@@ -18,6 +18,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
+#include <QThread>
 
 namespace
 {
@@ -40,6 +41,9 @@ namespace
               << "  set <index> <x> <y> <brightness>     set CIE x,y (0..1) and brightness (1..254)\n"
               << "  power <index> <on|off>               switch a bulb on or off\n"
               << "  bench <index> <count>                time <count> writes on one connection\n"
+              << "  temp <index> <mireds> <brightness>   set white mode, mireds 153(cool)..500(warm)\n"
+              << "  altxy <index> <x1> <y1> <x2> <y2> <bri> <n> <ms>      alternate two xy colours on one connection\n"
+              << "  altct <index> <mireds> <x> <y> <bri> <n> <ms>         alternate colour temperature against an xy colour\n"
               << "\n"
               << "With no arguments, 'list' is run. Bulbs are identified by index only.\n";
         err().flush();
@@ -245,6 +249,258 @@ namespace
         device.disconnectFromBulb();
         return finish(failures == 0);
     }
+
+    int commandTemp(const QStringList& args)
+    {
+        HueBulbInfo info;
+        if (!resolveBulb(args.at(2), &info))
+        {
+            return 1;
+        }
+
+        bool ok = false;
+        int mireds = args.at(3).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid mireds: " << args.at(3) << "\n";
+            err().flush();
+            return 1;
+        }
+        int brightness = args.at(4).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid brightness: " << args.at(4) << "\n";
+            err().flush();
+            return 1;
+        }
+
+        HueBLEDevice device(info.path);
+        QObject::connect(&device, &HueBLEDevice::errorOccurred,
+                         [](const QString& message)
+                         {
+                             err() << message << "\n";
+                             err().flush();
+                         });
+
+        if (!device.connectToBulb())
+        {
+            return finish(false);
+        }
+
+        bool applied = device.setTemperature(mireds, brightness);
+        device.disconnectFromBulb();
+
+        return finish(applied);
+    }
+
+    int commandAltXY(const QStringList& args)
+    {
+        HueBulbInfo info;
+        if (!resolveBulb(args.at(2), &info))
+        {
+            return 1;
+        }
+
+        bool ok = false;
+        double x1 = args.at(3).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid x1: " << args.at(3) << "\n";
+            err().flush();
+            return 1;
+        }
+        double y1 = args.at(4).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid y1: " << args.at(4) << "\n";
+            err().flush();
+            return 1;
+        }
+        double x2 = args.at(5).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid x2: " << args.at(5) << "\n";
+            err().flush();
+            return 1;
+        }
+        double y2 = args.at(6).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid y2: " << args.at(6) << "\n";
+            err().flush();
+            return 1;
+        }
+        int brightness = args.at(7).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid brightness: " << args.at(7) << "\n";
+            err().flush();
+            return 1;
+        }
+        int count = args.at(8).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid count: " << args.at(8) << "\n";
+            err().flush();
+            return 1;
+        }
+        if (count < 1 || count > 200)
+        {
+            err() << "Invalid count: " << args.at(8) << " (expected 1..200)\n";
+            err().flush();
+            return 1;
+        }
+        int delay = args.at(9).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid delay: " << args.at(9) << "\n";
+            err().flush();
+            return 1;
+        }
+        if (delay < 50 || delay > 5000)
+        {
+            err() << "Invalid delay: " << args.at(9) << " (expected 50..5000)\n";
+            err().flush();
+            return 1;
+        }
+
+        HueBLEDevice device(info.path);
+        QObject::connect(&device, &HueBLEDevice::errorOccurred,
+                         [](const QString& message)
+                         {
+                             err() << message << "\n";
+                             err().flush();
+                         });
+
+        if (!device.connectToBulb())
+        {
+            return finish(false);
+        }
+
+        int failures = 0;
+        for (int i = 0; i < count; i++)
+        {
+            QElapsedTimer writeTimer;
+            writeTimer.start();
+            bool applied = (i % 2 == 0) ? device.setColour(x1, y1, brightness)
+                                        : device.setColour(x2, y2, brightness);
+            qint64 elapsed = writeTimer.elapsed();
+
+            out() << "alt " << i << ": " << (i % 2 == 0 ? "A" : "B") << " " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
+            out().flush();
+
+            if (!applied)
+            {
+                failures++;
+            }
+
+            QThread::msleep(delay);
+        }
+
+        device.disconnectFromBulb();
+        return finish(failures == 0);
+    }
+
+    int commandAltCT(const QStringList& args)
+    {
+        HueBulbInfo info;
+        if (!resolveBulb(args.at(2), &info))
+        {
+            return 1;
+        }
+
+        bool ok = false;
+        int mireds = args.at(3).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid mireds: " << args.at(3) << "\n";
+            err().flush();
+            return 1;
+        }
+        double x = args.at(4).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid x: " << args.at(4) << "\n";
+            err().flush();
+            return 1;
+        }
+        double y = args.at(5).toDouble(&ok);
+        if (!ok)
+        {
+            err() << "Invalid y: " << args.at(5) << "\n";
+            err().flush();
+            return 1;
+        }
+        int brightness = args.at(6).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid brightness: " << args.at(6) << "\n";
+            err().flush();
+            return 1;
+        }
+        int count = args.at(7).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid count: " << args.at(7) << "\n";
+            err().flush();
+            return 1;
+        }
+        if (count < 1 || count > 200)
+        {
+            err() << "Invalid count: " << args.at(7) << " (expected 1..200)\n";
+            err().flush();
+            return 1;
+        }
+        int delay = args.at(8).toInt(&ok);
+        if (!ok)
+        {
+            err() << "Invalid delay: " << args.at(8) << "\n";
+            err().flush();
+            return 1;
+        }
+        if (delay < 50 || delay > 5000)
+        {
+            err() << "Invalid delay: " << args.at(8) << " (expected 50..5000)\n";
+            err().flush();
+            return 1;
+        }
+
+        HueBLEDevice device(info.path);
+        QObject::connect(&device, &HueBLEDevice::errorOccurred,
+                         [](const QString& message)
+                         {
+                             err() << message << "\n";
+                             err().flush();
+                         });
+
+        if (!device.connectToBulb())
+        {
+            return finish(false);
+        }
+
+        int failures = 0;
+        for (int i = 0; i < count; i++)
+        {
+            QElapsedTimer writeTimer;
+            writeTimer.start();
+            bool applied = (i % 2 == 0) ? device.setTemperature(mireds, brightness)
+                                        : device.setColour(x, y, brightness);
+            qint64 elapsed = writeTimer.elapsed();
+
+            out() << "alt " << i << ": " << (i % 2 == 0 ? "CT" : "XY") << " " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
+            out().flush();
+
+            if (!applied)
+            {
+                failures++;
+            }
+
+            QThread::msleep(delay);
+        }
+
+        device.disconnectFromBulb();
+        return finish(failures == 0);
+    }
 }
 
 int main(int argc, char* argv[])
@@ -275,6 +531,9 @@ int main(int argc, char* argv[])
     {
         return commandBench(args);
     }
+    if (command == "temp"  && args.size() == 5)  { return commandTemp(args); }
+    if (command == "altxy" && args.size() == 10) { return commandAltXY(args); }
+    if (command == "altct" && args.size() == 9)  { return commandAltCT(args); }
 
     return usage();
 }
