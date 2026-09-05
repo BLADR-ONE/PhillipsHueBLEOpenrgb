@@ -303,6 +303,37 @@ bool HueBLEDevice::setTemperature(int mireds, int brightness)
     return writeCharacteristic(EFFECTS_UUID, frame);
 }
 
+// The effects characteristic dispatches on payload length: this 18-byte frame
+// (the 12-byte plain-colour frame plus an effect pair) is what selects
+// "colour + effect" rather than the 12-byte plain-colour frame.
+bool HueBLEDevice::setEffect(int effectId, int speed, double x, double y, int brightness)
+{
+    int e = qBound(1, effectId, 254);
+    int sp = qBound(1, speed, 254);
+    int b = qBound(1, brightness, 254);
+
+    quint16 x16 = static_cast<quint16>(int(x * 0xFFFF));
+    quint16 y16 = static_cast<quint16>(int(y * 0xFFFF));
+
+    QByteArray frame;
+    frame.reserve(18);
+    frame.append(QByteArray::fromHex("0101"));                    // ONOFF command ID + length
+    frame.append(static_cast<char>(0x01));                         // power on
+    frame.append(QByteArray::fromHex("0201"));                     // BRIGHTNESS command ID + length
+    frame.append(static_cast<char>(b));                            // brightness [1,254]
+    frame.append(QByteArray::fromHex("0404"));                     // COLOURXY command ID + length
+    frame.append(static_cast<char>(x16 & 0xFF));                   // x low byte (LE)
+    frame.append(static_cast<char>((x16 >> 8) & 0xFF));            // x high byte
+    frame.append(static_cast<char>(y16 & 0xFF));                   // y low byte (LE)
+    frame.append(static_cast<char>((y16 >> 8) & 0xFF));            // y high byte
+    frame.append(QByteArray::fromHex("0601"));                     // EFFECT command ID + length
+    frame.append(static_cast<char>(e));                            // effect [1,254]
+    frame.append(QByteArray::fromHex("0801"));                     // EFFECT_SPEED command ID + length
+    frame.append(static_cast<char>(sp));                           // effect speed [1,254]
+
+    return writeCharacteristic(EFFECTS_UUID, frame);
+}
+
 bool HueBLEDevice::setPower(bool on)
 {
     QByteArray frame;

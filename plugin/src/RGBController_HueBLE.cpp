@@ -54,6 +54,47 @@ RGBController_HueBLE::RGBController_HueBLE(HueBLEDevice* device)
 
     modes.push_back(white_mode);
 
+    // The bulb animates these itself: one write and the firmware runs the
+    // effect, so they cost no ongoing BLE traffic. The ids are the firmware's
+    // own and are NOT contiguous. The effect frame carries an xy colour, so
+    // each mode exposes one mode-specific colour as the effect's base tint;
+    // whether a given effect honours it is the firmware's decision.
+    static const struct { const char* name; int value; } effect_table[] =
+    {
+        { "Candle",     0x01 },
+        { "Fireplace",  0x02 },
+        { "Prism",      0x03 },
+        { "Sparkle",    0x0A },
+        { "Opal",       0x0B },
+        { "Glisten",    0x0C },
+        { "Underwater", 0x0E },
+        { "Cosmos",     0x0F },
+        { "Sunbeam",    0x10 },
+        { "Enchant",    0x11 },
+    };
+
+    for(unsigned int i = 0; i < (sizeof(effect_table) / sizeof(effect_table[0])); i++)
+    {
+        mode effect_mode;
+
+        effect_mode.name             = effect_table[i].name;
+        effect_mode.value            = effect_table[i].value;
+        effect_mode.flags            = MODE_FLAG_HAS_SPEED | MODE_FLAG_HAS_BRIGHTNESS | MODE_FLAG_HAS_MODE_SPECIFIC_COLOR;
+        effect_mode.color_mode       = MODE_COLORS_MODE_SPECIFIC;
+        effect_mode.colors_min       = 1;
+        effect_mode.colors_max       = 1;
+        effect_mode.speed_min        = 1;
+        effect_mode.speed_max        = 254;
+        effect_mode.speed            = 128;
+        effect_mode.brightness_min   = 1;
+        effect_mode.brightness_max   = 254;
+        effect_mode.brightness       = 200;
+        effect_mode.colors.resize(1);
+        effect_mode.colors[0]        = ToRGBColor(255, 255, 255);
+
+        modes.push_back(effect_mode);
+    }
+
     active_mode = 0;
 
     SetupZones();
@@ -172,6 +213,20 @@ void RGBController_HueBLE::DeviceUpdateMode()
         return;
     }
 
+    // Guard the index: everything below reads modes[active_mode].
+    if(active_mode < 0 || (size_t)active_mode >= modes.size())
+    {
+        return;
+    }
+
+    if(active_mode == 0)
+    {
+        // Switching back to Direct must re-send the xy frame, because that
+        // write is what moves the bulb out of white or effect mode.
+        sendColourLocked();
+        return;
+    }
+
     if(active_mode == 1)
     {
         // White mode: drive the colour-temperature setting from the slider.
@@ -179,11 +234,32 @@ void RGBController_HueBLE::DeviceUpdateMode()
         int brightness = std::min(254, std::max(1,   static_cast<int>(modes[1].brightness)));
 
         m_device->setTemperature(mireds, brightness);
+        return;
     }
-    else
+
+    // A firmware effect. modes[n].value holds the effect byte.
+    int   effect_id  = modes[active_mode].value;
+    int   speed      = std::min(254, std::max(1, static_cast<int>(modes[active_mode].speed)));
+    int   brightness = std::min(254, std::max(1, static_cast<int>(modes[active_mode].brightness)));
+
+    // The effect frame always carries an xy pair. Use the mode-specific colour
+    // as the base tint, falling back to D65 white when it is unset or black,
+    // since RGBToHueTarget reports black as "off" with no usable coordinates.
+    double x = 0.3127;
+    double y = 0.3290;
+
+    if(modes[active_mode].colors.size() > 0)
     {
-        // Switching back to Direct must re-send the xy frame, because that
-        // write is what moves the bulb out of white mode.
-        sendColourLocked();
+        HueTarget tint = RGBToHueTarget(RGBGetRValue(modes[active_mode].colors[0]),
+                                        RGBGetGValue(modes[active_mode].colors[0]),
+                                        RGBGetBValue(modes[active_mode].colors[0]));
+
+        if(!tint.off)
+        {
+            x = tint.x;
+            y = tint.y;
+        }
     }
+
+    m_device->setEffect(effect_id, speed, x, y, brightness);
 }
