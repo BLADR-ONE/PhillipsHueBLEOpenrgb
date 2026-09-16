@@ -1,7 +1,7 @@
 /*---------------------------------------------------------*\
 | OpenRGBHueBLEPlugin.h                                     |
 |                                                           |
-|   Hue BLE OpenRGB plugin (smoke-test stub)                |
+|   Hue BLE OpenRGB plugin                                  |
 \*---------------------------------------------------------*/
 
 #pragma once
@@ -18,7 +18,6 @@
 #include "OpenRGBPluginInterface.h"
 #include "HueBLEDevice.h"
 #include "RGBController_HueBLE.h"
-#include "RGBController_HueStub.h"
 
 class OpenRGBHueBLEPlugin : public QObject, public OpenRGBPluginInterface
 {

@@ -1,7 +1,7 @@
 /*---------------------------------------------------------*\
 | OpenRGBHueBLEPlugin.cpp                                   |
 |                                                           |
-|   Hue BLE OpenRGB plugin (smoke-test stub)                |
+|   Hue BLE OpenRGB plugin                                  |
 \*---------------------------------------------------------*/
 
 #include <QList>
@@ -53,6 +53,17 @@ void OpenRGBHueBLEPlugin::Load(ResourceManagerInterface* rm)
             }
 
             HueBLEDevice*         device     = new HueBLEDevice(bulbs[i].path);
+
+            // errorOccurred was emitted but never connected, so failed BLE
+            // writes were invisible. The functor form runs in the emitting
+            // thread, which is where the failure happened.
+            QObject::connect(device, &HueBLEDevice::errorOccurred,
+                             [](const QString& message)
+            {
+                printf("[HueBLE] %s\n", message.toUtf8().constData());
+                fflush(stdout);
+            });
+
             RGBController_HueBLE* controller = new RGBController_HueBLE(device);
 
             m_devices.push_back(device);
