@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 """One-way OpenRGB-to-Hue BLE sync service."""
 
 from __future__ import annotations

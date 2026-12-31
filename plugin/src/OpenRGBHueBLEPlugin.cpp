@@ -2,6 +2,7 @@
 | OpenRGBHueBLEPlugin.cpp                                   |
 |                                                           |
 |   Hue BLE OpenRGB plugin                                  |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
 #include <QList>

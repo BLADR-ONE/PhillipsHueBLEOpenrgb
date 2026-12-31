@@ -158,3 +158,7 @@ To run the Python tests, install pytest into the virtual environment and run:
 .venv/bin/python -m pip install pytest
 .venv/bin/python -m pytest -q
 ```
+
+## Licence
+
+This project is licensed under [GPL-2.0-or-later](LICENSE).

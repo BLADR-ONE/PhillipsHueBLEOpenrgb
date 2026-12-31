@@ -8,6 +8,7 @@
 |   Bluetooth address. Bulbs are selected and reported by   |
 |   list index and name only; HueBulbInfo::path is never    |
 |   printed, nor is anything derived from it.               |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
 #include "HueBLEDevice.h"

@@ -7,6 +7,7 @@
 |   PRIVACY: m_devicePath embeds the bulb's Bluetooth       |
 |   address and must never reach a log, signal or other     |
 |   output. Bulbs are identified by redactedId() only.      |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
 #include "HueBLEDevice.h"

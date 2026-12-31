@@ -1,8 +1,10 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
+license = "GPL-2.0-or-later"
+license-files = ["LICENSE"]
 name = "hue-openrgb"
 version = "0.1.0"
 description = "Direct Bluetooth Philips Hue controls for OpenRGB development"

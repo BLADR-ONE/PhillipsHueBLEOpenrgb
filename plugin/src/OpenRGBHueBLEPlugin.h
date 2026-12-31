@@ -2,6 +2,7 @@
 | OpenRGBHueBLEPlugin.h                                     |
 |                                                           |
 |   Hue BLE OpenRGB plugin                                  |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
 #pragma once

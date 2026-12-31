@@ -2,6 +2,7 @@
 | RGBController_HueBLE.cpp                                  |
 |                                                           |
 |   OpenRGB adapter for one Philips Hue BLE bulb            |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
 #include "RGBController_HueBLE.h"

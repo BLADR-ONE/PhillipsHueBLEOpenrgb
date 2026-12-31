@@ -3,6 +3,7 @@
 |                                                           |
 |   sRGB -> CIE 1931 xy conversion for Hue BLE bulbs,       |
 |   a direct port of rgb_to_target() in sync.py             |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
 #include "HueColour.h"

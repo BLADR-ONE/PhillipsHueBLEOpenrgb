@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Command-line probe for direct Bluetooth Philips Hue control."""
 
 from __future__ import annotations

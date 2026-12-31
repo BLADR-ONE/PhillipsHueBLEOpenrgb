@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
 // sRGB -> CIE 1931 xy + Hue brightness.
