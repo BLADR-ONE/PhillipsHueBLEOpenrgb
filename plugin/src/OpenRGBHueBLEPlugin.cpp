@@ -5,9 +5,11 @@
 #include <QLabel>
 #include <QThread>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -15,6 +17,7 @@ namespace
 // process is limited. Linked with -z nodelete so a reload does not reset it.
 constexpr unsigned int MAX_CREATIONS = 16;
 std::atomic<unsigned int> creations{0};
+std::vector<std::pair<OpenRGBPluginAPIInterface*, RGBControllerInterface*>> spare_devices;
 
 void checkThread(OpenRGBPluginAPIInterface* api)
 {
@@ -70,50 +73,61 @@ void OpenRGBHueBLEPlugin::Load(OpenRGBPluginAPIInterface* new_api)
         else
         {
             const HueBulbInfo& bulb = bulbs.front();
-            unsigned int count = creations.load();
-            while(count < MAX_CREATIONS && !creations.compare_exchange_weak(count, count + 1)) {}
-            if(count >= MAX_CREATIONS)
+            // The function pointers stay null: changes arrive through
+            // RegisterUpdateCallback, outside OpenRGB's device locks.
+            RGBController_Setup setup{};
+            setup.name = bulb.name.isEmpty() ? "Philips Hue bulb" : bulb.name.toStdString();
+            setup.description = "Philips Hue Bluetooth bulb";
+            setup.vendor = "Philips Hue";
+            setup.serial = HueBLEDevice::redactedId(bulb.path).toStdString();
+            setup.location = "BLE";
+            setup.type = DEVICE_TYPE_LIGHT;
+            setup.flags = CONTROLLER_FLAG_VIRTUAL;
+            setup.active_mode = 0;
+            setup.modes = HueLight::modes();
+            zone single;
+            single.name = "Light";
+            single.display_name = "Light";
+            single.type = ZONE_TYPE_SINGLE;
+            single.leds_min = single.leds_max = single.leds_count = 1;
+            setup.zones.push_back(single);
+            led pixel;
+            pixel.name = "Light";
+            setup.leds.push_back(pixel);
+            RGBControllerInterface* device = nullptr;
+            auto spare = std::find_if(spare_devices.begin(), spare_devices.end(),
+                                      [this](const auto& entry) { return entry.first == api; });
+            if(spare != spare_devices.end())
             {
-                api->LogEntry(__FILE__, __LINE__, LL_ERROR, "[HueBLE] Device creation limit reached; restart OpenRGB");
+                device = spare->second;
+                spare_devices.erase(spare);
+                api->UpdateVirtualRGBController(device, &setup);
+                api->LogEntry(__FILE__, __LINE__, LL_INFO, "[HueBLE] reusing device");
             }
-            else
+            else if(creations.load() < MAX_CREATIONS)
             {
-                // The function pointers stay null: changes arrive through
-                // RegisterUpdateCallback, outside OpenRGB's device locks.
-                RGBController_Setup setup{};
-                setup.name = bulb.name.isEmpty() ? "Philips Hue bulb" : bulb.name.toStdString();
-                setup.description = "Philips Hue Bluetooth bulb";
-                setup.vendor = "Philips Hue";
-                setup.serial = HueBLEDevice::redactedId(bulb.path).toStdString();
-                setup.location = "BLE";
-                setup.type = DEVICE_TYPE_LIGHT;
-                setup.flags = CONTROLLER_FLAG_VIRTUAL;
-                setup.active_mode = 0;
-                setup.modes = HueLight::modes();
-                zone single;
-                single.name = "Light";
-                single.display_name = "Light";
-                single.type = ZONE_TYPE_SINGLE;
-                single.leds_min = single.leds_max = single.leds_count = 1;
-                setup.zones.push_back(single);
-                led pixel;
-                pixel.name = "Light";
-                setup.leds.push_back(pixel);
-                RGBControllerInterface* device = api->CreateVirtualRGBController(&setup);
+                device = api->CreateVirtualRGBController(&setup);
                 if(device)
                 {
-                    // OpenRGB applies the stored colour when the user switches to a
-                    // Direct mode. Black, its default, would turn the bulb off.
-                    device->SetColor(0, ToRGBColor(255, 255, 255));
-                    lights.push_back(std::make_unique<HueLight>(device, api, bulb));
-                    HueLight* light = lights.back().get();
-                    device->RegisterUpdateCallback(HueLight::update, light);
-                    light->subscribed = true;
-                    light->worker.start();
-                    api->RegisterVirtualRGBController(device);
-                    light->registered = true;
+                    ++creations;
+                    api->LogEntry(__FILE__, __LINE__, LL_INFO, "[HueBLE] created device");
                 }
                 else api->LogEntry(__FILE__, __LINE__, LL_ERROR, "[HueBLE] Failed to create bulb");
+            }
+            else
+                api->LogEntry(__FILE__, __LINE__, LL_ERROR, "[HueBLE] Device creation limit reached; restart OpenRGB");
+            if(device)
+            {
+                // OpenRGB applies the stored colour when the user switches to a
+                // Direct mode. Black, its default, would turn the bulb off.
+                device->SetColor(0, ToRGBColor(255, 255, 255));
+                lights.push_back(std::make_unique<HueLight>(device, api, bulb));
+                HueLight* light = lights.back().get();
+                device->RegisterUpdateCallback(HueLight::update, light);
+                light->subscribed = true;
+                light->worker.start();
+                api->RegisterVirtualRGBController(device);
+                light->registered = true;
             }
         }
     }
@@ -125,7 +139,7 @@ void OpenRGBHueBLEPlugin::Load(OpenRGBPluginAPIInterface* new_api)
 // Keep this order. Unsubscribing waits for a running callback, so no new events
 // reach a worker that is being stopped. The OpenRGB devices are deliberately not
 // deleted: on exit, OpenRGB destroys its device pages after Unload() and they
-// still use them.
+// may hold copied pointers. Devices are kept and reused at the next Load().
 void OpenRGBHueBLEPlugin::Unload()
 {
     if(!api) return;
@@ -140,6 +154,7 @@ void OpenRGBHueBLEPlugin::Unload()
     for(auto& light : lights) light->worker.join();
     for(auto& light : lights)
         if(light->registered) api->UnregisterVirtualRGBController(light->device);
+    for(auto& light : lights) spare_devices.emplace_back(api, light->device);
     lights.clear();
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     api->LogEntry(__FILE__, __LINE__, LL_INFO, "[HueBLE] Unload end duration %lld ms", static_cast<long long>(ms));
