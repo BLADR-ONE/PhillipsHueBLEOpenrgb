@@ -9,6 +9,7 @@ class HueLight
 {
 public:
     HueLight(RGBControllerInterface* device, OpenRGBPluginAPIInterface* api, const HueBulbInfo& info);
+    static std::vector<mode> modes();
     static void update(void* arg, unsigned int reason, void*);
     RGBControllerInterface* device;
     HueWorker worker;

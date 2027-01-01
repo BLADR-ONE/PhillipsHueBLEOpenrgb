@@ -22,12 +22,21 @@ struct HueState
     unsigned char r    = 0;
     unsigned char g    = 0;
     unsigned char b    = 0;
+    int           speed = 0;
+    int           brightness = 0;
+    unsigned int  step = 0;
+    bool          led_colour = true;
 
     bool operator==(const HueState& other) const
     {
-        return mode == other.mode && r == other.r && g == other.g && b == other.b;
+        return sameChoice(other) && step == other.step;
     }
     bool operator!=(const HueState& other) const { return !(*this == other); }
+    bool sameChoice(const HueState& other) const
+    {
+        return mode == other.mode && r == other.r && g == other.g && b == other.b &&
+               speed == other.speed && brightness == other.brightness && led_colour == other.led_colour;
+    }
 };
 
 class HueSender
@@ -74,6 +83,7 @@ private:
     std::thread             thread;
     std::atomic<bool>       stop{false};
     bool                    colour_seen = false;    // guarded by mutex
+    bool                    event_seen  = false;    // guarded by mutex
     bool                    finishing   = false;    // guarded by mutex
     bool                    finished    = false;    // guarded by mutex
     unsigned long long      events      = 0;        // guarded by mutex

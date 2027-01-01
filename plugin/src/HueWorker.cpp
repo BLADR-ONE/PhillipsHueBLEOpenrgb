@@ -54,6 +54,7 @@ void HueWorker::notify(Event event)
             colour_seen = true;
             ++colours;
         }
+        event_seen = true;
         ++events;
     }
     wake.notify_one();
@@ -98,6 +99,8 @@ void HueWorker::run()
     std::unique_ptr<HueSender> sender;
     HueState          known;
     HueState          last_wanted;
+    HueState          delivered;                                // last choice the bulb showed
+    bool              has_delivered = false;
     bool              is_known    = false;
     std::size_t       retry_index = 0;
     Clock::time_point next_try    = Clock::time_point::min();   // min = not retrying
@@ -113,13 +116,15 @@ void HueWorker::run()
     {
         unsigned long long seen_events;
         unsigned long long seen_colours;
-        bool               allowed;
+        bool               saw_colour;
+        bool               saw_event;
         bool               finish_now;
         {
             std::lock_guard<std::mutex> lock(mutex);
             seen_events = events;
             seen_colours = colours;
-            allowed     = colour_seen;
+            saw_colour  = colour_seen;
+            saw_event   = event_seen;
             finish_now  = finishing;
         }
 
@@ -127,18 +132,20 @@ void HueWorker::run()
         Clock::time_point now    = Clock::now();
         const bool new_event = seen_events != handled_events;
         const bool new_colour = seen_colours != handled_colours;
+        const bool counts = new_colour || (!wanted.led_colour && new_event);
+        const bool allowed = wanted.led_colour ? saw_colour : saw_event;
         handled_events = seen_events;
         handled_colours = seen_colours;
-        if(new_colour) waiting = false;
+        if(counts) waiting = false;
 
         // A change can only bring a planned retry closer, never push it back
-        if(wanted != last_wanted)
+        if(!wanted.sameChoice(last_wanted))
         {
             next_try    = std::min(next_try, now + CHANGED_WAIT);
             last_wanted = wanted;
         }
 
-        bool pending = allowed && !waiting && (!is_known || wanted != known);
+        bool pending = allowed && !waiting && (!is_known || (finish_now ? !wanted.sameChoice(known) : wanted != known));
         const bool ready = pending && (finish_now || now >= next_try) && now >= next_start;
         if(ready && !sender && !finish_now && !stop.load()) sender = create();
         if(sender && !stop.load() && (finish_now || new_event || ready || last_check == Clock::time_point::min() || now - last_check >= CHECK_INTERVAL))
@@ -147,13 +154,16 @@ void HueWorker::run()
             last_check = Clock::now();
             if(was_connected && !connected)
             {
-                const bool sent = is_known && wanted == known;
+                // Not is_known: a failed animation step clears that, although
+                // the bulb already showed this choice
+                const bool sent = has_delivered && wanted.sameChoice(delivered);
                 is_known = false;
-                if(after_loss == AfterLoss::Wait && sent && !new_colour) waiting = true;
+                if(after_loss == AfterLoss::Wait && sent && !counts) waiting = true;
+                else has_delivered = false;
             }
             was_connected = connected;
             now = Clock::now();
-            pending = allowed && !waiting && (!is_known || wanted != known);
+            pending = allowed && !waiting && (!is_known || (finish_now ? !wanted.sameChoice(known) : wanted != known));
         }
 
         {
@@ -175,12 +185,15 @@ void HueWorker::run()
         if(pending && (finish_now || now >= next_try) && now >= next_start && !stop.load())
         {
             is_known = false;
+            if(!wanted.sameChoice(delivered)) has_delivered = false;
             next_start = Clock::now() + SEND_SPACING;
 
             if(sender && !stop.load() && sender->send(wanted, stop))
             {
                 known       = wanted;
                 is_known    = true;
+                delivered     = wanted;
+                has_delivered = true;
                 was_connected = true;
                 retry_index = 0;
                 next_try    = Clock::time_point::min();

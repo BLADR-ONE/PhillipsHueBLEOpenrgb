@@ -89,11 +89,7 @@ void OpenRGBHueBLEPlugin::Load(OpenRGBPluginAPIInterface* new_api)
                 setup.type = DEVICE_TYPE_LIGHT;
                 setup.flags = CONTROLLER_FLAG_VIRTUAL;
                 setup.active_mode = 0;
-                mode direct;
-                direct.name = "Direct";
-                direct.flags = MODE_FLAG_HAS_PER_LED_COLOR;
-                direct.color_mode = MODE_COLORS_PER_LED;
-                setup.modes.push_back(direct);
+                setup.modes = HueLight::modes();
                 zone single;
                 single.name = "Light";
                 single.display_name = "Light";
@@ -106,6 +102,9 @@ void OpenRGBHueBLEPlugin::Load(OpenRGBPluginAPIInterface* new_api)
                 RGBControllerInterface* device = api->CreateVirtualRGBController(&setup);
                 if(device)
                 {
+                    // OpenRGB applies the stored colour when the user switches to a
+                    // Direct mode. Black, its default, would turn the bulb off.
+                    device->SetColor(0, ToRGBColor(255, 255, 255));
                     lights.push_back(std::make_unique<HueLight>(device, api, bulb));
                     HueLight* light = lights.back().get();
                     device->RegisterUpdateCallback(HueLight::update, light);

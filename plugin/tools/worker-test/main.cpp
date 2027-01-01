@@ -37,6 +37,9 @@ struct Fake
     std::atomic<bool>       wrong_thread{false};
 
     std::atomic<int>        wanted{0};          // red channel of the wanted state
+    std::atomic<int>        mode{0}, speed{0}, brightness{0};
+    std::atomic<unsigned int> step{0};
+    std::atomic<bool>       led_colour{true};
     std::atomic<bool>       fail{false};
     std::atomic<bool>       link{true};
     std::atomic<bool>       send_connects{false};   // a send brings the link up
@@ -123,6 +126,11 @@ static HueWorker makeWorker(Fake& fake, AfterLoss after_loss = AfterLoss::Wait)
             std::this_thread::sleep_for(Millis(fake.read_ms.load()));
             HueState state;
             state.r = static_cast<unsigned char>(fake.wanted.load());
+            state.mode = fake.mode;
+            state.speed = fake.speed;
+            state.brightness = fake.brightness;
+            state.step = fake.step;
+            state.led_colour = fake.led_colour;
             return state;
         },
         [&fake]() -> std::unique_ptr<HueSender>
@@ -181,6 +189,145 @@ static bool check(const char* name, bool pass, long measured)
         ++failures;
     }
     return pass;
+}
+
+static void modesAndSteps()
+{
+    Fake f; f.led_colour = false; f.mode = 1;
+    HueWorker w = makeWorker(f); w.start(); w.notify(Event::ModeApplied);
+    bool ok = waitCount(f, 1, 1500ms);
+    check("mode without LED colour sends on mode event", ok, 0);
+    std::this_thread::sleep_for(200ms);
+    f.led_colour = true; f.mode = 0; w.notify(Event::ModeApplied);
+    std::this_thread::sleep_for(600ms);
+    check("LED colour requires a colour event", ok && snapshot(f).size() == 1, 0);
+    w.notify(Event::ColourApplied);
+    ok = ok && waitCount(f, 2, 1500ms);
+    f.speed = 3; w.notify(Event::ModeApplied);
+    ok = ok && waitCount(f, 3, 1500ms);
+    f.brightness = 4; w.notify(Event::ModeApplied);
+    ok = ok && waitCount(f, 4, 1500ms);
+    auto a = snapshot(f);
+    check("speed and brightness changes send", ok && a.size() >= 4 && a[2].state.speed == 3 && a[3].state.brightness == 4, 0);
+    f.step = 1;
+    ok = ok && waitCount(f, 5, 1500ms);
+    a = snapshot(f);
+    check("step sends without event", ok && a.size() >= 5 && a[4].state.step == 1, 0);
+}
+
+static void stepLoss()
+{
+    for(bool led : {false, true})
+    {
+        Fake f; f.led_colour = led;
+        HueWorker w = makeWorker(f); w.start();
+        w.notify(led ? Event::ColourApplied : Event::ModeApplied);
+        bool ok = waitCount(f, 1, 1500ms);
+        std::this_thread::sleep_for(200ms);
+        f.link = false; f.step = 1;
+        w.notify(Event::ModeApplied);
+        std::this_thread::sleep_for(600ms);
+        f.link = true;
+        std::this_thread::sleep_for(600ms);
+        if(!led)
+        {
+            // The mode event coincident with loss counts for this state.
+            check("mode event at loss counts without LED colour", ok && waitCount(f, 2, 3s), 0);
+        }
+        else
+        {
+            check("loss with new step and LED mode event waits", ok && snapshot(f).size() == 1, 0);
+            f.step = 2; std::this_thread::sleep_for(600ms);
+            check("steps do not end loss wait", snapshot(f).size() == 1, 0);
+            w.notify(Event::ModeApplied); std::this_thread::sleep_for(400ms);
+            check("LED mode event does not end loss wait", snapshot(f).size() == 1, 0);
+            w.notify(Event::ColourApplied);
+            check("colour event ends loss wait", waitCount(f, 2, 1500ms), 0);
+        }
+    }
+    {
+        Fake f; f.led_colour = false;
+        HueWorker w = makeWorker(f); w.start(); w.notify(Event::ModeApplied);
+        bool ok = waitCount(f, 1, 1500ms); std::this_thread::sleep_for(200ms);
+        f.link = false; std::this_thread::sleep_for(2500ms);
+        f.link = true; f.step = 1; std::this_thread::sleep_for(600ms);
+        ok = ok && snapshot(f).size() == 1;
+        w.notify(Event::ModeApplied);
+        check("mode event ends loss wait without LED colour", ok && waitCount(f, 2, 1500ms), 0);
+    }
+}
+
+// Power cut during an animation: a step fails before the lost link is noticed
+static void failedStepThenLoss()
+{
+    Fake f;
+    f.led_colour = false;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    worker.notify(Event::ModeApplied);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(200ms);
+    f.fail = true;
+    f.step = 1;
+    ok = ok && waitCount(f, 2, 1500ms);
+    std::this_thread::sleep_for(200ms);
+    f.link = false;
+    std::this_thread::sleep_for(2500ms);
+    const std::size_t before = snapshot(f).size();
+    f.fail = false;
+    f.link = true;
+    f.step = 2;
+    std::this_thread::sleep_for(3s);
+    check("failed step, then loss: still waits", ok && snapshot(f).size() == before, static_cast<long>(before));
+    worker.notify(Event::ModeApplied);
+    check("failed step, then loss: mode event resumes", waitCount(f, before + 1, 1500ms), 0);
+}
+
+// A new choice that failed must still be retried after the loss
+static void failedChoiceThenLoss()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 1);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(200ms);
+    f.fail = true;
+    colour(f, worker, 2);
+    ok = ok && waitCount(f, 2, 1500ms);
+    std::this_thread::sleep_for(200ms);
+    colour(f, worker, 1);                   // back to the first colour, not shown for sure
+    std::this_thread::sleep_for(200ms);
+    f.link = false;
+    std::this_thread::sleep_for(2500ms);
+    const std::size_t before = snapshot(f).size();
+    f.fail = false;
+    f.link = true;
+    check("failed choice, then loss: keeps retrying", ok && waitCount(f, before + 1, 9s) && snapshot(f).back().state.r == 1, 0);
+}
+
+static void stepRetries()
+{
+    Fake f; f.fail = true;
+    HueWorker w = makeWorker(f); w.start(); w.notify(Event::ColourApplied);
+    const auto start = Clock::now();
+    while(snapshot(f).size() < 4 && Clock::now() - start < 10s)
+    {
+        ++f.step; std::this_thread::sleep_for(300ms);
+    }
+    const auto a = snapshot(f);
+    const long waits[] = {1000, 2000, 4000};
+    check("step retries: four attempts", a.size() >= 4, since(start));
+    for(std::size_t i = 1; i < a.size() && i <= 3; ++i)
+        check("step retries: full pause", pause(a, i) >= waits[i - 1] && pause(a, i) < waits[i - 1] + 300, pause(a, i));
+}
+
+static void finishStep()
+{
+    Fake f; HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+    const bool sent = waitCount(f, 1, 1500ms); std::this_thread::sleep_for(200ms);
+    f.step = 1; const auto start = Clock::now(); w.requestFinish(); w.waitFinished(start + 1s);
+    check("finish ignores pending step", sent && snapshot(f).size() == 1 && since(start) < 500, since(start));
 }
 
 static void finishing()
@@ -701,6 +848,12 @@ int main(int argc, char** argv)
         void (*run)();
     } tests[] =
     {
+        {"modes-steps",       modesAndSteps},
+        {"step-loss",         stepLoss},
+        {"failed-step-loss",  failedStepThenLoss},
+        {"failed-choice-loss", failedChoiceThenLoss},
+        {"step-retries",      stepRetries},
+        {"finish-step",       finishStep},
         {"finishing",         finishing},
         {"lifecycle",         lifecycle},
         {"black",             black},

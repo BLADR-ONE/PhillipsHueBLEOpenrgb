@@ -53,10 +53,12 @@ public:
     void disconnectFromBulb();
 
     // brightness 1..254; x,y are CIE 1931 in 0.0..1.0
-    bool setColour(double x, double y, int brightness, const std::atomic<bool>& stop);
-    bool setTemperature(int mireds, int brightness, const std::atomic<bool>& stop);
+    bool setColour(double x, double y, int brightness, int fade_ds, const std::atomic<bool>& stop);
+    bool setTemperature(int mireds, int brightness, int fade_ds, const std::atomic<bool>& stop);
     // effectId is a firmware effect byte (0x01..0x11); speed and brightness are 1..254
     bool setEffect(int effectId, int speed, double x, double y, int brightness, const std::atomic<bool>& stop);
+    // The same effects on white light; mireds 153 (cool)..500 (warm)
+    bool setWhiteEffect(int effectId, int speed, int mireds, int brightness, const std::atomic<bool>& stop);
     bool setPower(bool on, const std::atomic<bool>& stop);
 
 signals:

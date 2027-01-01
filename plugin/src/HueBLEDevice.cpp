@@ -32,9 +32,16 @@ namespace
 {
     const char* HUE_IDENTIFIER = "0000fe0f-0000-1000-8000-00805f9b34fb";
     const char* EFFECTS_UUID = "932c32bd-0007-47a2-835a-a8d455b859dd";
-    // TRANSITION_TIME command ID + length, then 0 x 100 ms (LE). Without it the
-    // bulb fades between states by itself.
-    const QByteArray NO_FADE = QByteArray::fromHex("05020000");
+    // TRANSITION_TIME command ID + length, then the time in units of 0.1 s (LE).
+    // Without it the bulb fades between states by itself.
+    QByteArray transitionTime(int fade_ds)
+    {
+        const int fade = qBound(0, fade_ds, 65535);
+        QByteArray frame = QByteArray::fromHex("0502");
+        frame.append(static_cast<char>(fade & 0xff));
+        frame.append(static_cast<char>((fade >> 8) & 0xff));
+        return frame;
+    }
     const char* PROPS_IFACE = "org.freedesktop.DBus.Properties";
     const char* MANAGER_IFACE = "org.freedesktop.DBus.ObjectManager";
 
@@ -225,7 +232,7 @@ void HueBLEDevice::disconnectFromBulb()
     m_shouldDisconnect = false;
 }
 
-bool HueBLEDevice::setColour(double x, double y, int brightness, const std::atomic<bool>& stop)
+bool HueBLEDevice::setColour(double x, double y, int brightness, int fade_ds, const std::atomic<bool>& stop)
 {
     // NaN compares false against every operand, so the clamps below cannot
     // reject it; it has to be rejected before them.
@@ -264,12 +271,13 @@ bool HueBLEDevice::setColour(double x, double y, int brightness, const std::atom
     frame.append(static_cast<char>(0x01));                         // power on
     frame.append(QByteArray::fromHex("0201"));                     // BRIGHTNESS command ID + length
     frame.append(static_cast<char>(b));                            // brightness [1,254]
+    // Colour and temperature commands must never share a frame.
     frame.append(QByteArray::fromHex("0404"));                     // COLOURXY command ID + length
     frame.append(static_cast<char>(x16 & 0xFF));                   // x low byte (LE)
     frame.append(static_cast<char>((x16 >> 8) & 0xFF));            // x high byte
     frame.append(static_cast<char>(y16 & 0xFF));                   // y low byte (LE)
     frame.append(static_cast<char>((y16 >> 8) & 0xFF));            // y high byte
-    frame.append(NO_FADE);
+    frame.append(transitionTime(fade_ds));
 
     return writeCharacteristic(EFFECTS_UUID, frame, stop);
 }
@@ -278,8 +286,8 @@ bool HueBLEDevice::setColour(double x, double y, int brightness, const std::atom
 // the bulb reports 0xFFFF in the temperature field while in colour mode, and
 // 0xFFFF,0xFFFF in the xy field while in white mode. Writing this frame moves
 // the bulb into white mode. Command id 0x03 (length 2) replaces the 0x04
-// (length 4) xy triple, so the frame is 10 bytes rather than 12.
-bool HueBLEDevice::setTemperature(int mireds, int brightness, const std::atomic<bool>& stop)
+// (length 4) xy triple.
+bool HueBLEDevice::setTemperature(int mireds, int brightness, int fade_ds, const std::atomic<bool>& stop)
 {
     int t = qBound(153, mireds, 500);
     int b = qBound(1, brightness, 254);
@@ -287,7 +295,7 @@ bool HueBLEDevice::setTemperature(int mireds, int brightness, const std::atomic<
     quint16 t16 = static_cast<quint16>(t);
 
     QByteArray frame;
-    frame.reserve(10);
+    frame.reserve(14);
     frame.append(QByteArray::fromHex("0101"));                    // ONOFF command ID + length
     frame.append(static_cast<char>(0x01));                         // power on
     frame.append(QByteArray::fromHex("0201"));                     // BRIGHTNESS command ID + length
@@ -296,6 +304,7 @@ bool HueBLEDevice::setTemperature(int mireds, int brightness, const std::atomic<
     frame.append(static_cast<char>(t16 & 0xFF));                   // mireds low byte (LE)
     frame.append(static_cast<char>((t16 >> 8) & 0xFF));            // mireds high byte
 
+    frame.append(transitionTime(fade_ds));
     return writeCharacteristic(EFFECTS_UUID, frame, stop);
 }
 
@@ -330,11 +339,31 @@ bool HueBLEDevice::setEffect(int effectId, int speed, double x, double y, int br
     return writeCharacteristic(EFFECTS_UUID, frame, stop);
 }
 
+bool HueBLEDevice::setWhiteEffect(int effectId, int speed, int mireds, int brightness, const std::atomic<bool>& stop)
+{
+    const int t = qBound(153, mireds, 500);
+
+    QByteArray frame;
+    frame.append(QByteArray::fromHex("0101"));                    // ONOFF command ID + length
+    frame.append(static_cast<char>(0x01));                         // power on
+    frame.append(QByteArray::fromHex("0201"));                     // BRIGHTNESS command ID + length
+    frame.append(static_cast<char>(qBound(1, brightness, 254)));
+    frame.append(QByteArray::fromHex("0302"));                     // TEMPERATURE command ID + length
+    frame.append(static_cast<char>(t & 0xFF));                     // mireds low byte (LE)
+    frame.append(static_cast<char>((t >> 8) & 0xFF));              // mireds high byte
+    frame.append(QByteArray::fromHex("0601"));                     // EFFECT command ID + length
+    frame.append(static_cast<char>(qBound(1, effectId, 254)));
+    frame.append(QByteArray::fromHex("0801"));                     // EFFECT_SPEED command ID + length
+    frame.append(static_cast<char>(qBound(1, speed, 254)));
+
+    return writeCharacteristic(EFFECTS_UUID, frame, stop);
+}
+
 bool HueBLEDevice::setPower(bool on, const std::atomic<bool>& stop)
 {
     QByteArray frame = QByteArray::fromHex("0101");               // ONOFF command ID + length
     frame.append(static_cast<char>(on ? 0x01 : 0x00));
-    frame.append(NO_FADE);
+    frame.append(transitionTime(0));
 
     return writeCharacteristic(EFFECTS_UUID, frame, stop);
 }
