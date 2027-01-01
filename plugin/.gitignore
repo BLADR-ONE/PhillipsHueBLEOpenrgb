@@ -5,3 +5,5 @@ moc_predefs.h
 .qmake.stash
 *.so
 tools/hue-ble-test/hue-ble-test
+tools/worker-test/worker-test
+tools/worker-test/worker-test-tsan

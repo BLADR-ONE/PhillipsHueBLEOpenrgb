@@ -1,0 +1,70 @@
+/*---------------------------------------------------------*\
+| HueWorker.h                                               |
+|                                                           |
+|   One thread per light: sends the latest wanted state     |
+|   and re-checks it (no Qt and no OpenRGB types)           |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
+\*---------------------------------------------------------*/
+
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+struct HueState
+{
+    int           mode = 0;     // 0 = Direct
+    unsigned char r    = 0;
+    unsigned char g    = 0;
+    unsigned char b    = 0;
+
+    bool operator==(const HueState& other) const
+    {
+        return mode == other.mode && r == other.r && g == other.g && b == other.b;
+    }
+    bool operator!=(const HueState& other) const { return !(*this == other); }
+};
+
+class HueSender
+{
+public:
+    virtual ~HueSender() = default;
+
+    // Must return soon after stop is set.
+    virtual bool send(const HueState& state, const std::atomic<bool>& stop) = 0;
+};
+
+class HueWorker
+{
+public:
+    enum class Event { ColourApplied, ModeApplied };
+
+    using ReadState    = std::function<HueState()>;
+    using CreateSender = std::function<std::unique_ptr<HueSender>()>;
+
+    // Both functions, and the sender, are only used on the worker thread.
+    HueWorker(ReadState read_state, CreateSender create_sender);
+    ~HueWorker();
+
+    void start();
+    void notify(Event event);   // only records and wakes
+    void requestStop();
+    void join();
+
+private:
+    void run();
+
+    ReadState               read;
+    CreateSender            create;
+
+    std::mutex              mutex;
+    std::condition_variable wake;
+    std::thread             thread;
+    std::atomic<bool>       stop{false};
+    bool                    colour_seen = false;    // guarded by mutex
+    unsigned long long      events      = 0;        // guarded by mutex
+};
