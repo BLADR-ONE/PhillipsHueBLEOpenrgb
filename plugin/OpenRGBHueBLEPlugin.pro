@@ -1,9 +1,9 @@
-QT += core gui widgets
+QT += core gui widgets dbus
 TEMPLATE = lib
 CONFIG += plugin c++17
 TARGET = OpenRGBHueBLEPlugin
 INCLUDEPATH += OpenRGB/ OpenRGB/RGBController OpenRGB/dependencies/json OpenRGB/i2c_smbus
-HEADERS += src/HueColour.h src/HueWorker.h src/HueLight.h src/OpenRGBHueBLEPlugin.h
-SOURCES += src/HueColour.cpp src/HueWorker.cpp src/HueLight.cpp src/OpenRGBHueBLEPlugin.cpp
+HEADERS += src/HueColour.h src/HueWorker.h src/HueBLEDevice.h src/HueLight.h src/OpenRGBHueBLEPlugin.h
+SOURCES += src/HueColour.cpp src/HueWorker.cpp src/HueBLEDevice.cpp src/HueLight.cpp src/OpenRGBHueBLEPlugin.cpp
 DISTFILES += OpenRGBHueBLEPlugin.json
 QMAKE_LFLAGS += -Wl,-z,nodelete -Wl,--no-undefined

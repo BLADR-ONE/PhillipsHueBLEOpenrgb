@@ -1,6 +1,6 @@
 QT += core dbus
 QT -= gui
-CONFIG += console c++17
+CONFIG += console c++17 warn_on
 CONFIG -= app_bundle
 TEMPLATE = app
 TARGET = hue-ble-test

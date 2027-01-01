@@ -34,10 +34,14 @@ struct Fake
     std::condition_variable changed;
     std::vector<Attempt>    attempts;           // guarded by mutex
     std::thread::id         worker_thread;      // guarded by mutex
-    bool                    wrong_thread = false;
+    std::atomic<bool>       wrong_thread{false};
 
     std::atomic<int>        wanted{0};          // red channel of the wanted state
     std::atomic<bool>       fail{false};
+    std::atomic<bool>       link{true};
+    std::atomic<bool>       send_connects{false};   // a send brings the link up
+    std::atomic<int>        checks{0};
+    std::atomic<int>        check_ms{0};
     std::atomic<bool>       no_sender{false};
     std::atomic<int>        send_ms{100};
     std::atomic<int>        read_ms{0};
@@ -70,7 +74,11 @@ public:
     bool send(const HueState& state, const std::atomic<bool>& stop) override
     {
         const Clock::time_point start  = Clock::now();
-        const bool              result = !fake.fail.load();
+        if(fake.send_connects.load())
+        {
+            fake.link = true;
+        }
+        const bool              result = !fake.fail.load() && fake.link.load();
         fake.seenOnThread();
         {
             std::lock_guard<std::mutex> lock(fake.mutex);
@@ -87,14 +95,26 @@ public:
             std::lock_guard<std::mutex> lock(fake.mutex);
             fake.attempts.back().end = Clock::now();
         }
-        return result && !stop.load();
+        return result && fake.link.load() && !stop.load();
+    }
+
+    bool connected(const std::atomic<bool>& stop) override
+    {
+        fake.seenOnThread();
+        ++fake.checks;
+        const auto end = Clock::now() + Millis(fake.check_ms.load());
+        while(!stop.load() && Clock::now() < end)
+        {
+            std::this_thread::sleep_for(5ms);
+        }
+        return fake.link.load();
     }
 
 private:
     Fake& fake;
 };
 
-static HueWorker makeWorker(Fake& fake)
+static HueWorker makeWorker(Fake& fake, AfterLoss after_loss = AfterLoss::Wait)
 {
     return HueWorker(
         [&fake]
@@ -114,7 +134,7 @@ static HueWorker makeWorker(Fake& fake)
                 return nullptr;
             }
             return std::make_unique<FakeSender>(fake);
-        });
+        }, after_loss);
 }
 
 static void colour(Fake& fake, HueWorker& worker, int value)
@@ -161,6 +181,59 @@ static bool check(const char* name, bool pass, long measured)
         ++failures;
     }
     return pass;
+}
+
+static void finishing()
+{
+    {
+        Fake f; HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+        const bool sent = waitCount(f, 1, 1500ms); std::this_thread::sleep_for(200ms);
+        f.wanted = 2; const auto start = Clock::now(); w.requestFinish(); w.waitFinished(start + 1s);
+        const auto a = snapshot(f);
+        check("finish: unannounced colour sent", sent && a.size() == 2 && a.back().state.r == 2 && a.back().end != Clock::time_point() && since(start) < 800, since(start));
+    }
+    {
+        Fake f; HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+        const bool sent = waitCount(f, 1, 1500ms); std::this_thread::sleep_for(200ms);
+        const auto start = Clock::now(); w.requestFinish(); w.waitFinished(start + 1s);
+        check("finish: nothing pending", sent && snapshot(f).size() == 1 && since(start) < 100, since(start));
+    }
+    {
+        Fake f; HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+        const bool sent = waitCount(f, 1, 1500ms); std::this_thread::sleep_for(200ms);
+        f.link = false; f.wanted = 2; const auto start = Clock::now(); w.requestFinish(); w.waitFinished(start + 1s);
+        check("finish: link down", sent && snapshot(f).size() == 1 && since(start) < 500, since(start));
+    }
+    {
+        Fake f; HueWorker w = makeWorker(f); w.start(); f.wanted = 2;
+        const auto start = Clock::now(); w.requestFinish(); w.waitFinished(start + 1s);
+        check("finish: no colour applied", snapshot(f).empty() && f.creations == 0 && since(start) < 500, since(start));
+    }
+    {
+        Fake f; f.send_ms = 5000; HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+        const bool sent = waitCount(f, 1, 1500ms); const auto start = Clock::now();
+        w.requestFinish(); w.waitFinished(start + 200ms); const auto elapsed = since(start);
+        const auto stopping = Clock::now(); w.requestStop(); w.join();
+        check("finish: deadline and prompt stop", sent && elapsed >= 180 && elapsed < 500 && since(stopping) < 500, elapsed);
+    }
+    {
+        Fake f; f.send_ms = 300; HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+        const bool sent = waitCount(f, 1, 1500ms); f.wanted = 2; const auto start = Clock::now();
+        w.requestFinish(); w.waitFinished(start + 1s); const auto a = snapshot(f);
+        check("finish: newer colour during send", sent && a.size() == 2 && a[0].state.r == 1 && a[1].state.r == 2 && a[1].end != Clock::time_point() && since(start) < 1000, since(start));
+    }
+    {
+        Fake f; HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+        const bool sent = waitCount(f, 1, 1500ms); std::this_thread::sleep_for(200ms);
+        f.fail = true; f.wanted = 2; const auto start = Clock::now(); w.requestFinish(); w.waitFinished(start + 1s);
+        const auto a = snapshot(f);
+        check("finish: failed send attempted once", sent && a.size() == 2 && a.back().state.r == 2 && a.back().end != Clock::time_point() && since(start) < 800, since(start));
+    }
+    {
+        Fake f; HueWorker w = makeWorker(f); const auto start = Clock::now();
+        w.requestFinish(); w.waitFinished(start + 1s);
+        check("finish: never started", since(start) < 100, since(start));
+    }
 }
 
 static void lifecycle()
@@ -258,7 +331,7 @@ static void pacing()
     {
         shortest = std::min(shortest, ms(a[i].start - a[i - 1].start));
     }
-    check("send starts at least 500 ms apart", a.size() >= 6 && shortest >= 500, shortest);
+    check("send starts at least 50 ms apart", a.size() >= 6 && shortest >= 50, shortest);
     check("last state after constant changes is sent", !a.empty() && a.back().state.r == value, since(start));
 }
 
@@ -455,6 +528,171 @@ static void noLockHeld()
     check("notify and requestStop do not wait for a read", since(start) < 100, since(start));
 }
 
+static void waitIdleLoss()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 10);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(300ms);
+    f.link = false;
+    std::this_thread::sleep_for(3s);
+    f.link = true;
+    worker.notify(Event::ModeApplied);
+    f.wanted = 11;
+    std::this_thread::sleep_for(3s);
+    ok = ok && snapshot(f).size() == 1;
+    colour(f, worker, 10);
+    ok = ok && waitCount(f, 2, 2s);
+    const auto a = snapshot(f);
+    check("wait: idle loss waits for same colour event", ok && a.size() == 2 && a.back().state.r == 10, 0);
+    const auto start = Clock::now();
+    worker.requestStop();
+    worker.join();
+    check("stop while waiting or after recovery", since(start) < 1000 && !f.wrong_thread, since(start));
+}
+
+static void eventBeforeLossCheck()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 10);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(300ms);
+    f.link = false;
+    colour(f, worker, 10);
+    std::this_thread::sleep_for(700ms);
+    f.link = true;
+    ok = ok && waitCount(f, 3, 4s);
+    check("wait: colour event at loss retries", ok && snapshot(f).back().state.r == 10, 0);
+}
+
+static void lossDuringSend()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 1);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(300ms);
+    f.send_ms = 700;
+    colour(f, worker, 2);
+    ok = ok && waitCount(f, 2, 1500ms);
+    f.link = false;
+    std::this_thread::sleep_for(1s);
+    f.link = true;
+    ok = ok && waitCount(f, 3, 4s);
+    check("wait: loss during send retries unsent state", ok && snapshot(f).back().state.r == 2, 0);
+}
+
+// The first send connects, and the link drops before the next check
+static void lossBeforeFirstCheck()
+{
+    Fake f;
+    f.link = false;
+    f.send_connects = true;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 10);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(300ms);
+    f.link = false;
+    worker.notify(Event::ModeApplied);
+    std::this_thread::sleep_for(1s);
+    f.link = true;
+    ok = ok && snapshot(f).size() == 1;
+    colour(f, worker, 10);
+    check("loss right after the first send is noticed", ok && waitCount(f, 2, 2s), 0);
+}
+
+static void lossWhileUnsent()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 1);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(700ms);
+    f.fail = true;
+    colour(f, worker, 2);
+    ok = ok && waitCount(f, 2, 1500ms);
+    std::this_thread::sleep_for(200ms);
+    f.link = false;
+    ok = ok && waitCount(f, 4, 6s);     // retries go on while the link is down
+    f.fail = false;
+    f.link = true;
+    ok = ok && waitCount(f, 5, 6s);
+    check("wait: loss with an unsent colour keeps retrying", ok && snapshot(f).back().state.r == 2, 0);
+}
+
+static void initiallyDisconnected()
+{
+    Fake f;
+    f.link = false;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 1);
+    bool ok = waitCount(f, 2, 3s);
+    f.link = true;
+    ok = ok && waitCount(f, 3, 4s);
+    check("initially disconnected: normal attempts and retries", ok, 0);
+}
+
+static void restoreIdleLoss()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f, AfterLoss::Restore);
+    worker.start();
+    colour(f, worker, 10);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(300ms);
+    f.link = false;
+    ok = ok && waitCount(f, 2, 3s);
+    f.link = true;
+    ok = ok && waitCount(f, 3, 4s);
+    check("restore: idle loss resends without event", ok && snapshot(f).back().state.r == 10, 0);
+}
+
+static void stopWaiting()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 1);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(300ms);
+    f.link = false;
+    std::this_thread::sleep_for(2500ms);
+    ok = ok && snapshot(f).size() == 1 && f.checks >= 2;
+    const auto start = Clock::now();
+    worker.requestStop();
+    worker.join();
+    check("stop while waiting after loss", ok && since(start) < 1000, since(start));
+}
+
+static void idleChecksAndStop()
+{
+    Fake f;
+    HueWorker worker = makeWorker(f);
+    worker.start();
+    colour(f, worker, 1);
+    bool ok = waitCount(f, 1, 1500ms);
+    std::this_thread::sleep_for(4500ms);
+    check("idle: connected checked about every 2 seconds", ok && f.checks >= 3 && f.checks <= 4 && !f.wrong_thread, f.checks);
+    f.check_ms = 5000;
+    const int before = f.checks;
+    worker.notify(Event::ModeApplied);
+    const auto deadline = Clock::now() + 1s;
+    while(f.checks == before && Clock::now() < deadline) std::this_thread::sleep_for(5ms);
+    const bool checking = f.checks > before;
+    const auto start = Clock::now();
+    worker.requestStop();
+    worker.join();
+    check("stop during slow connected check", checking && since(start) < 1000, since(start));
+}
+
 int main(int argc, char** argv)
 {
     const struct
@@ -463,6 +701,7 @@ int main(int argc, char** argv)
         void (*run)();
     } tests[] =
     {
+        {"finishing",         finishing},
         {"lifecycle",         lifecycle},
         {"black",             black},
         {"burst",             burst},
@@ -471,6 +710,15 @@ int main(int argc, char** argv)
         {"failed-then-back",  failedThenBack},
         {"stopping",          stopping},
         {"no-lock-held",      noLockHeld},
+        {"wait-idle-loss",    waitIdleLoss},
+        {"event-before-loss", eventBeforeLossCheck},
+        {"loss-during-send",  lossDuringSend},
+        {"loss-before-check", lossBeforeFirstCheck},
+        {"loss-while-unsent", lossWhileUnsent},
+        {"initially-down",    initiallyDisconnected},
+        {"restore-idle",      restoreIdleLoss},
+        {"stop-waiting",      stopWaiting},
+        {"idle-checks-stop",  idleChecksAndStop},
         {"unchanged-retries", unchangedRetries},
         {"changing-retries",  changingRetries},
     };

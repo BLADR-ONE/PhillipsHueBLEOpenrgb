@@ -9,6 +9,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -36,7 +37,11 @@ public:
 
     // Must return soon after stop is set.
     virtual bool send(const HueState& state, const std::atomic<bool>& stop) = 0;
+    // Reports only; never connects, and returns soon after stop is set.
+    virtual bool connected(const std::atomic<bool>& stop) { (void)stop; return true; }
 };
+
+enum class AfterLoss { Wait, Restore };
 
 class HueWorker
 {
@@ -47,11 +52,13 @@ public:
     using CreateSender = std::function<std::unique_ptr<HueSender>()>;
 
     // Both functions, and the sender, are only used on the worker thread.
-    HueWorker(ReadState read_state, CreateSender create_sender);
+    HueWorker(ReadState read_state, CreateSender create_sender, AfterLoss after_loss = AfterLoss::Wait);
     ~HueWorker();
 
     void start();
     void notify(Event event);   // only records and wakes
+    void requestFinish();
+    void waitFinished(std::chrono::steady_clock::time_point deadline);
     void requestStop();
     void join();
 
@@ -60,11 +67,15 @@ private:
 
     ReadState               read;
     CreateSender            create;
+    AfterLoss               after_loss;
 
     std::mutex              mutex;
     std::condition_variable wake;
     std::thread             thread;
     std::atomic<bool>       stop{false};
     bool                    colour_seen = false;    // guarded by mutex
+    bool                    finishing   = false;    // guarded by mutex
+    bool                    finished    = false;    // guarded by mutex
     unsigned long long      events      = 0;        // guarded by mutex
+    unsigned long long      colours     = 0;        // guarded by mutex
 };

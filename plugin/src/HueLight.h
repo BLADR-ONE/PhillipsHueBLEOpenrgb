@@ -3,11 +3,12 @@
 
 #include "OpenRGBPluginInterface.h"
 #include "HueWorker.h"
+#include "HueBLEDevice.h"
 
 class HueLight
 {
 public:
-    HueLight(RGBControllerInterface* device, OpenRGBPluginAPIInterface* api);
+    HueLight(RGBControllerInterface* device, OpenRGBPluginAPIInterface* api, const HueBulbInfo& info);
     static void update(void* arg, unsigned int reason, void*);
     RGBControllerInterface* device;
     HueWorker worker;

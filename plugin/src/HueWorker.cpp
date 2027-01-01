@@ -20,13 +20,14 @@ using namespace std::chrono_literals;
 namespace
 {
     constexpr auto POLL_INTERVAL = 250ms;
-    constexpr auto SEND_SPACING  = 500ms;
+    constexpr auto SEND_SPACING  = 50ms;
     constexpr auto CHANGED_WAIT  = 2s;
+    constexpr auto CHECK_INTERVAL = 2s;
     constexpr std::chrono::seconds RETRY_WAITS[] = {1s, 2s, 4s, 8s, 16s, 30s};
 }
 
-HueWorker::HueWorker(ReadState read_state, CreateSender create_sender)
-    : read(std::move(read_state)), create(std::move(create_sender))
+HueWorker::HueWorker(ReadState read_state, CreateSender create_sender, AfterLoss loss)
+    : read(std::move(read_state)), create(std::move(create_sender)), after_loss(loss)
 {
 }
 
@@ -51,10 +52,27 @@ void HueWorker::notify(Event event)
         if(event == Event::ColourApplied)
         {
             colour_seen = true;
+            ++colours;
         }
         ++events;
     }
     wake.notify_one();
+}
+
+void HueWorker::requestFinish()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        finishing = true;
+    }
+    wake.notify_all();
+}
+
+void HueWorker::waitFinished(Clock::time_point deadline)
+{
+    std::unique_lock<std::mutex> lock(mutex);
+    if(!thread.joinable()) return;
+    wake.wait_until(lock, deadline, [&] { return finished || stop.load(); });
 }
 
 void HueWorker::requestStop()
@@ -84,19 +102,34 @@ void HueWorker::run()
     std::size_t       retry_index = 0;
     Clock::time_point next_try    = Clock::time_point::min();   // min = not retrying
     Clock::time_point next_start  = Clock::time_point::min();
+    Clock::time_point last_check  = Clock::time_point::min();
+    unsigned long long handled_events = 0;
+    unsigned long long handled_colours = 0;
+    bool was_connected = false;
+    bool waiting = false;
+    bool finish_failed = false;
 
     while(!stop.load())
     {
         unsigned long long seen_events;
+        unsigned long long seen_colours;
         bool               allowed;
+        bool               finish_now;
         {
             std::lock_guard<std::mutex> lock(mutex);
             seen_events = events;
+            seen_colours = colours;
             allowed     = colour_seen;
+            finish_now  = finishing;
         }
 
         const HueState    wanted = read();
         Clock::time_point now    = Clock::now();
+        const bool new_event = seen_events != handled_events;
+        const bool new_colour = seen_colours != handled_colours;
+        handled_events = seen_events;
+        handled_colours = seen_colours;
+        if(new_colour) waiting = false;
 
         // A change can only bring a planned retry closer, never push it back
         if(wanted != last_wanted)
@@ -105,26 +138,59 @@ void HueWorker::run()
             last_wanted = wanted;
         }
 
-        const bool pending = allowed && (!is_known || wanted != known);
+        bool pending = allowed && !waiting && (!is_known || wanted != known);
+        const bool ready = pending && (finish_now || now >= next_try) && now >= next_start;
+        if(ready && !sender && !finish_now && !stop.load()) sender = create();
+        if(sender && !stop.load() && (finish_now || new_event || ready || last_check == Clock::time_point::min() || now - last_check >= CHECK_INTERVAL))
+        {
+            const bool connected = sender->connected(stop);
+            last_check = Clock::now();
+            if(was_connected && !connected)
+            {
+                const bool sent = is_known && wanted == known;
+                is_known = false;
+                if(after_loss == AfterLoss::Wait && sent && !new_colour) waiting = true;
+            }
+            was_connected = connected;
+            now = Clock::now();
+            pending = allowed && !waiting && (!is_known || wanted != known);
+        }
 
-        if(pending && now >= next_try && now >= next_start && !stop.load())
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if(finishing != finish_now) continue;
+            if(finish_now && (!pending || !was_connected || finish_failed))
+            {
+                finished = true;
+                wake.notify_all();
+            }
+        }
+        if(finish_now && (!pending || !was_connected || finish_failed))
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            wake.wait(lock, [&] { return stop.load(); });
+            break;
+        }
+
+        if(pending && (finish_now || now >= next_try) && now >= next_start && !stop.load())
         {
             is_known = false;
-            if(!sender)
-            {
-                sender = create();
-            }
             next_start = Clock::now() + SEND_SPACING;
 
             if(sender && !stop.load() && sender->send(wanted, stop))
             {
                 known       = wanted;
                 is_known    = true;
+                was_connected = true;
                 retry_index = 0;
                 next_try    = Clock::time_point::min();
             }
             else
             {
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if(finishing) finish_failed = true;
+                }
                 next_try    = Clock::now() + RETRY_WAITS[retry_index];
                 retry_index = std::min(retry_index + 1, std::size(RETRY_WAITS) - 1);
             }
@@ -134,10 +200,10 @@ void HueWorker::run()
         Clock::time_point deadline = now + POLL_INTERVAL;
         if(pending)
         {
-            deadline = std::min(deadline, std::max(next_try, next_start));
+            deadline = std::min(deadline, finish_now ? next_start : std::max(next_try, next_start));
         }
 
         std::unique_lock<std::mutex> lock(mutex);
-        wake.wait_until(lock, deadline, [&] { return stop.load() || events != seen_events; });
+        wake.wait_until(lock, deadline, [&] { return stop.load() || events != seen_events || finishing != finish_now; });
     }
 }

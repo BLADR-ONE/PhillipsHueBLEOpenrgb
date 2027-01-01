@@ -14,6 +14,8 @@
 #include "HueBLEDevice.h"
 
 #include <QCoreApplication>
+#include <atomic>
+#include <csignal>
 #include <QElapsedTimer>
 #include <QList>
 #include <QString>
@@ -23,6 +25,9 @@
 
 namespace
 {
+    std::atomic<bool> stop{false};
+    static_assert(std::atomic<bool>::is_always_lock_free, "SIGINT requires a lock-free atomic");
+    void onSigint(int) { stop.store(true); }
     QTextStream& out()
     {
         static QTextStream s(stdout);
@@ -53,7 +58,13 @@ namespace
 
     int commandList()
     {
-        QList<HueBulbInfo> bulbs = HueBLEDevice::discoverPairedBulbs();
+        QList<HueBulbInfo> bulbs;
+        if (!HueBLEDevice::discoverPairedBulbs(&bulbs, stop))
+        {
+            err() << "Could not ask BlueZ for bulbs.\n";
+            err().flush();
+            return 1;
+        }
         if (bulbs.isEmpty())
         {
             out() << "No paired Hue bulbs found.\n";
@@ -82,7 +93,13 @@ namespace
             return false;
         }
 
-        QList<HueBulbInfo> bulbs = HueBLEDevice::discoverPairedBulbs();
+        QList<HueBulbInfo> bulbs;
+        if (!HueBLEDevice::discoverPairedBulbs(&bulbs, stop))
+        {
+            err() << "Could not ask BlueZ for bulbs.\n";
+            err().flush();
+            return false;
+        }
         if (index < 0 || index >= bulbs.size())
         {
             err() << "Index " << index << " out of range (" << bulbs.size() << " bulb(s) found)\n";
@@ -138,7 +155,7 @@ namespace
             return 1;
         }
 
-        HueBLEDevice device(info.path);
+        HueBLEDevice device(info);
         QObject::connect(&device, &HueBLEDevice::errorOccurred,
                          [](const QString& message)
                          {
@@ -146,12 +163,12 @@ namespace
                              err().flush();
                          });
 
-        if (!device.connectToBulb())
+        if (!device.connectToBulb(stop))
         {
             return finish(false);
         }
 
-        bool applied = device.setColour(x, y, brightness);
+        bool applied = device.setColour(x, y, brightness, stop);
         device.disconnectFromBulb();
 
         return finish(applied);
@@ -173,7 +190,7 @@ namespace
             return 1;
         }
 
-        HueBLEDevice device(info.path);
+        HueBLEDevice device(info);
         QObject::connect(&device, &HueBLEDevice::errorOccurred,
                          [](const QString& message)
                          {
@@ -181,12 +198,12 @@ namespace
                              err().flush();
                          });
 
-        if (!device.connectToBulb())
+        if (!device.connectToBulb(stop))
         {
             return finish(false);
         }
 
-        bool applied = device.setPower(state == "on");
+        bool applied = device.setPower(state == "on", stop);
         device.disconnectFromBulb();
 
         return finish(applied);
@@ -209,7 +226,7 @@ namespace
             return 1;
         }
 
-        HueBLEDevice device(info.path);
+        HueBLEDevice device(info);
         QObject::connect(&device, &HueBLEDevice::errorOccurred,
                          [](const QString& message)
                          {
@@ -219,7 +236,7 @@ namespace
 
         QElapsedTimer connectTimer;
         connectTimer.start();
-        if (!device.connectToBulb())
+        if (!device.connectToBulb(stop))
         {
             return finish(false);
         }
@@ -227,7 +244,7 @@ namespace
         out().flush();
 
         int failures = 0;
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < count && !stop.load(); i++)
         {
             // Sweep x across the gamut so each write is a distinct colour and
             // the bulb is visibly doing work rather than repeating one value.
@@ -235,7 +252,7 @@ namespace
 
             QElapsedTimer writeTimer;
             writeTimer.start();
-            bool applied = device.setColour(x, 0.33, 128);
+            bool applied = device.setColour(x, 0.33, 128, stop);
             qint64 elapsed = writeTimer.elapsed();
 
             out() << "write " << i << ": " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
@@ -248,7 +265,7 @@ namespace
         }
 
         device.disconnectFromBulb();
-        return finish(failures == 0);
+        return finish(failures == 0 && !stop.load());
     }
 
     int commandTemp(const QStringList& args)
@@ -275,7 +292,7 @@ namespace
             return 1;
         }
 
-        HueBLEDevice device(info.path);
+        HueBLEDevice device(info);
         QObject::connect(&device, &HueBLEDevice::errorOccurred,
                          [](const QString& message)
                          {
@@ -283,12 +300,12 @@ namespace
                              err().flush();
                          });
 
-        if (!device.connectToBulb())
+        if (!device.connectToBulb(stop))
         {
             return finish(false);
         }
 
-        bool applied = device.setTemperature(mireds, brightness);
+        bool applied = device.setTemperature(mireds, brightness, stop);
         device.disconnectFromBulb();
 
         return finish(applied);
@@ -365,7 +382,7 @@ namespace
             return 1;
         }
 
-        HueBLEDevice device(info.path);
+        HueBLEDevice device(info);
         QObject::connect(&device, &HueBLEDevice::errorOccurred,
                          [](const QString& message)
                          {
@@ -373,18 +390,18 @@ namespace
                              err().flush();
                          });
 
-        if (!device.connectToBulb())
+        if (!device.connectToBulb(stop))
         {
             return finish(false);
         }
 
         int failures = 0;
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < count && !stop.load(); i++)
         {
             QElapsedTimer writeTimer;
             writeTimer.start();
-            bool applied = (i % 2 == 0) ? device.setColour(x1, y1, brightness)
-                                        : device.setColour(x2, y2, brightness);
+            bool applied = (i % 2 == 0) ? device.setColour(x1, y1, brightness, stop)
+                                        : device.setColour(x2, y2, brightness, stop);
             qint64 elapsed = writeTimer.elapsed();
 
             out() << "alt " << i << ": " << (i % 2 == 0 ? "A" : "B") << " " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
@@ -395,11 +412,12 @@ namespace
                 failures++;
             }
 
-            QThread::msleep(delay);
+            for (int waited = 0; waited < delay && !stop.load(); waited += 100)
+                QThread::msleep(static_cast<unsigned long>(qMin(100, delay - waited)));
         }
 
         device.disconnectFromBulb();
-        return finish(failures == 0);
+        return finish(failures == 0 && !stop.load());
     }
 
     int commandAltCT(const QStringList& args)
@@ -466,7 +484,7 @@ namespace
             return 1;
         }
 
-        HueBLEDevice device(info.path);
+        HueBLEDevice device(info);
         QObject::connect(&device, &HueBLEDevice::errorOccurred,
                          [](const QString& message)
                          {
@@ -474,18 +492,18 @@ namespace
                              err().flush();
                          });
 
-        if (!device.connectToBulb())
+        if (!device.connectToBulb(stop))
         {
             return finish(false);
         }
 
         int failures = 0;
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < count && !stop.load(); i++)
         {
             QElapsedTimer writeTimer;
             writeTimer.start();
-            bool applied = (i % 2 == 0) ? device.setTemperature(mireds, brightness)
-                                        : device.setColour(x, y, brightness);
+            bool applied = (i % 2 == 0) ? device.setTemperature(mireds, brightness, stop)
+                                        : device.setColour(x, y, brightness, stop);
             qint64 elapsed = writeTimer.elapsed();
 
             out() << "alt " << i << ": " << (i % 2 == 0 ? "CT" : "XY") << " " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
@@ -496,16 +514,18 @@ namespace
                 failures++;
             }
 
-            QThread::msleep(delay);
+            for (int waited = 0; waited < delay && !stop.load(); waited += 100)
+                QThread::msleep(static_cast<unsigned long>(qMin(100, delay - waited)));
         }
 
         device.disconnectFromBulb();
-        return finish(failures == 0);
+        return finish(failures == 0 && !stop.load());
     }
 }
 
 int main(int argc, char* argv[])
 {
+    std::signal(SIGINT, onSigint);
     QCoreApplication app(argc, argv);
     QStringList args = QCoreApplication::arguments();
 
