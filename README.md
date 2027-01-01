@@ -25,7 +25,7 @@ Control a Bluetooth Philips Hue bulb from [OpenRGB](https://openrgb.org). No Hue
 | Status | Setup |
 | --- | --- |
 | Tested | One Arch-based Linux system, OpenRGB 1.1 and one bulb, model 440400982842. One bulb at a time. |
-| Might work | Other Bluetooth Hue bulbs, Linux distributions, and Flatpak or AppImage OpenRGB. Flatpak may lack Bluetooth permission. |
+| Might work | Other Bluetooth Hue bulbs, other Linux distributions, and OpenRGB as an AppImage or Flatpak. The official AppImage worked with a simulated bulb; Flatpak is untested and may lack Bluetooth permission. |
 | Will not work | Windows, OpenRGB before 1.1, bulbs without Bluetooth, or more than one paired Hue bulb. |
 
 You need a Bluetooth Low Energy adapter, a powered bulb within range, and BlueZ (Linux's Bluetooth service) running. The download is for 64-bit PCs (x86_64) and needs Qt 6.4 or newer. This covers Debian 12 and newer, Ubuntu 24.04 and newer, and current Fedora and Arch. Other systems can [build from source](guide/build-from-source.md).
