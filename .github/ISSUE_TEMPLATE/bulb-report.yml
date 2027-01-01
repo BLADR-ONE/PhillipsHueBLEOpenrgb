@@ -1,0 +1,47 @@
+name: Bulb report
+description: Tell us whether another Hue bulb works.
+title: "Bulb report: "
+body:
+  - type: dropdown
+    id: works
+    attributes:
+      label: Does it work?
+      options:
+        - works
+        - partly
+        - not at all
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Bulb model number
+    validations:
+      required: true
+  - type: input
+    id: distribution
+    attributes:
+      label: Linux distribution
+  - type: input
+    id: openrgb
+    attributes:
+      label: OpenRGB version and how it was installed
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin version
+  - type: textarea
+    id: modes
+    attributes:
+      label: Which modes work?
+  - type: textarea
+    id: logs
+    attributes:
+      label: "[HueBLE] log lines (optional)"
+      description: Remove private data, such as Bluetooth addresses, before sharing logs.
+      render: text
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else?
+      description: Please remove private data, such as Bluetooth addresses, before posting.

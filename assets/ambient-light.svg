@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" role="img" aria-labelledby="al-title al-desc">
+  <title id="al-title">Ambient light follows the monitor</title>
+  <desc id="al-desc">A monitor displays slowly changing landscape colors while a soft glow on the wall behind it follows.</desc>
+  <style>
+    .al-layer { animation: al-in 22s linear infinite; }
+    .al-s0 { animation: none; }
+    .al-s1 { animation-name: al-in1; }
+    .al-s2 { animation-name: al-in2; }
+    .al-s3 { animation-name: al-in3; }
+    .al-s4 { animation-name: al-in4; }
+    .al-s5 { animation-name: al-in5; }
+    .al-glow { animation-delay: -21.8s; }
+    @keyframes al-in1 { 0%, 15% { opacity: 0; } 20%, 100% { opacity: 1; } }
+    @keyframes al-in2 { 0%, 35% { opacity: 0; } 40%, 100% { opacity: 1; } }
+    @keyframes al-in3 { 0%, 55% { opacity: 0; } 60%, 100% { opacity: 1; } }
+    @keyframes al-in4 { 0%, 75% { opacity: 0; } 80%, 100% { opacity: 1; } }
+    @keyframes al-in5 { 0%, 95% { opacity: 0; } 100% { opacity: 1; } }
+    .al-drift { animation: al-drift 22s ease-in-out infinite alternate; }
+    @keyframes al-drift { to { transform: translate(20px, -5px); } }
+    @media (prefers-reduced-motion: reduce) {
+      .al-layer { animation: none; opacity: 0; }
+      .al-s1 { opacity: 1; }
+      .al-drift { animation: none; }
+    }
+  </style>
+  <defs>
+    <clipPath id="al-room-clip"><rect width="1200" height="560" rx="24"/></clipPath>
+    <clipPath id="al-screen-clip"><rect x="297" y="105" width="606" height="322" rx="4"/></clipPath>
+    <linearGradient id="al-wall" x2="0" y2="1"><stop stop-color="#20232f"/><stop offset="1" stop-color="#111621"/></linearGradient>
+    <linearGradient id="al-desk" x2="0" y2="1"><stop stop-color="#252b37"/><stop offset="1" stop-color="#11151e"/></linearGradient>
+    <linearGradient id="al-sky-sunset" x2="0" y2="1"><stop stop-color="#ffcb88"/><stop offset=".53" stop-color="#e76658"/><stop offset="1" stop-color="#793e74"/></linearGradient>
+    <radialGradient id="al-light-sunset"><stop stop-color="#ff9d59" stop-opacity=".55"/><stop offset=".45" stop-color="#ff9d59" stop-opacity=".4"/><stop offset=".75" stop-color="#ff9d59" stop-opacity=".19"/><stop offset="1" stop-color="#ff9d59" stop-opacity="0"/></radialGradient>
+    <radialGradient id="al-core-sunset"><stop stop-color="#ff9d59" stop-opacity=".88"/><stop offset=".45" stop-color="#ff9d59" stop-opacity=".83"/><stop offset=".7" stop-color="#ff9d59" stop-opacity=".7"/><stop offset=".86" stop-color="#ff9d59" stop-opacity=".29"/><stop offset="1" stop-color="#ff9d59" stop-opacity="0"/></radialGradient>
+    <linearGradient id="al-sky-dusk" x2="0" y2="1"><stop stop-color="#e4a4b7"/><stop offset=".53" stop-color="#8559a8"/><stop offset="1" stop-color="#333667"/></linearGradient>
+    <radialGradient id="al-light-dusk"><stop stop-color="#b282ef" stop-opacity=".55"/><stop offset=".45" stop-color="#b282ef" stop-opacity=".4"/><stop offset=".75" stop-color="#b282ef" stop-opacity=".19"/><stop offset="1" stop-color="#b282ef" stop-opacity="0"/></radialGradient>
+    <radialGradient id="al-core-dusk"><stop stop-color="#b282ef" stop-opacity=".88"/><stop offset=".45" stop-color="#b282ef" stop-opacity=".83"/><stop offset=".7" stop-color="#b282ef" stop-opacity=".7"/><stop offset=".86" stop-color="#b282ef" stop-opacity=".29"/><stop offset="1" stop-color="#b282ef" stop-opacity="0"/></radialGradient>
+    <linearGradient id="al-sky-night" x2="0" y2="1"><stop stop-color="#6485c6"/><stop offset=".53" stop-color="#293e7d"/><stop offset="1" stop-color="#141e49"/></linearGradient>
+    <radialGradient id="al-light-night"><stop stop-color="#668cff" stop-opacity=".55"/><stop offset=".45" stop-color="#668cff" stop-opacity=".4"/><stop offset=".75" stop-color="#668cff" stop-opacity=".19"/><stop offset="1" stop-color="#668cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="al-core-night"><stop stop-color="#668cff" stop-opacity=".88"/><stop offset=".45" stop-color="#668cff" stop-opacity=".83"/><stop offset=".7" stop-color="#668cff" stop-opacity=".7"/><stop offset=".86" stop-color="#668cff" stop-opacity=".29"/><stop offset="1" stop-color="#668cff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="al-sky-aurora" x2="0" y2="1"><stop stop-color="#a3e4ce"/><stop offset=".53" stop-color="#299c9f"/><stop offset="1" stop-color="#164c68"/></linearGradient>
+    <radialGradient id="al-light-aurora"><stop stop-color="#43dfc5" stop-opacity=".55"/><stop offset=".45" stop-color="#43dfc5" stop-opacity=".4"/><stop offset=".75" stop-color="#43dfc5" stop-opacity=".19"/><stop offset="1" stop-color="#43dfc5" stop-opacity="0"/></radialGradient>
+    <radialGradient id="al-core-aurora"><stop stop-color="#43dfc5" stop-opacity=".88"/><stop offset=".45" stop-color="#43dfc5" stop-opacity=".83"/><stop offset=".7" stop-color="#43dfc5" stop-opacity=".7"/><stop offset=".86" stop-color="#43dfc5" stop-opacity=".29"/><stop offset="1" stop-color="#43dfc5" stop-opacity="0"/></radialGradient>
+    <linearGradient id="al-sky-morning" x2="0" y2="1"><stop stop-color="#d8ecb1"/><stop offset=".53" stop-color="#70b88f"/><stop offset="1" stop-color="#326960"/></linearGradient>
+    <radialGradient id="al-light-morning"><stop stop-color="#8cdc98" stop-opacity=".55"/><stop offset=".45" stop-color="#8cdc98" stop-opacity=".4"/><stop offset=".75" stop-color="#8cdc98" stop-opacity=".19"/><stop offset="1" stop-color="#8cdc98" stop-opacity="0"/></radialGradient>
+    <radialGradient id="al-core-morning"><stop stop-color="#8cdc98" stop-opacity=".88"/><stop offset=".45" stop-color="#8cdc98" stop-opacity=".83"/><stop offset=".7" stop-color="#8cdc98" stop-opacity=".7"/><stop offset=".86" stop-color="#8cdc98" stop-opacity=".29"/><stop offset="1" stop-color="#8cdc98" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g clip-path="url(#al-room-clip)">
+    <g class="al-layer al-glow al-s0">
+      <rect width="1200" height="560" fill="url(#al-wall)"/>
+      <ellipse cx="600" cy="260" rx="680" ry="390" fill="url(#al-light-sunset)"/>
+      <ellipse cx="600" cy="265" rx="480" ry="260" fill="url(#al-core-sunset)"/>
+      <path d="M0 465H1200V560H0Z" fill="url(#al-desk)"/>
+      <ellipse cx="600" cy="466" rx="570" ry="82" fill="url(#al-light-sunset)"/>
+      <path d="M0 465H1200" stroke="#aaaeb8" stroke-opacity=".3" stroke-width="2"/>
+    </g>
+    <g class="al-layer al-glow al-s1">
+      <rect width="1200" height="560" fill="url(#al-wall)"/>
+      <ellipse cx="600" cy="260" rx="680" ry="390" fill="url(#al-light-dusk)"/>
+      <ellipse cx="600" cy="265" rx="480" ry="260" fill="url(#al-core-dusk)"/>
+      <path d="M0 465H1200V560H0Z" fill="url(#al-desk)"/>
+      <ellipse cx="600" cy="466" rx="570" ry="82" fill="url(#al-light-dusk)"/>
+      <path d="M0 465H1200" stroke="#aaaeb8" stroke-opacity=".3" stroke-width="2"/>
+    </g>
+    <g class="al-layer al-glow al-s2">
+      <rect width="1200" height="560" fill="url(#al-wall)"/>
+      <ellipse cx="600" cy="260" rx="680" ry="390" fill="url(#al-light-night)"/>
+      <ellipse cx="600" cy="265" rx="480" ry="260" fill="url(#al-core-night)"/>
+      <path d="M0 465H1200V560H0Z" fill="url(#al-desk)"/>
+      <ellipse cx="600" cy="466" rx="570" ry="82" fill="url(#al-light-night)"/>
+      <path d="M0 465H1200" stroke="#aaaeb8" stroke-opacity=".3" stroke-width="2"/>
+    </g>
+    <g class="al-layer al-glow al-s3">
+      <rect width="1200" height="560" fill="url(#al-wall)"/>
+      <ellipse cx="600" cy="260" rx="680" ry="390" fill="url(#al-light-aurora)"/>
+      <ellipse cx="600" cy="265" rx="480" ry="260" fill="url(#al-core-aurora)"/>
+      <path d="M0 465H1200V560H0Z" fill="url(#al-desk)"/>
+      <ellipse cx="600" cy="466" rx="570" ry="82" fill="url(#al-light-aurora)"/>
+      <path d="M0 465H1200" stroke="#aaaeb8" stroke-opacity=".3" stroke-width="2"/>
+    </g>
+    <g class="al-layer al-glow al-s4">
+      <rect width="1200" height="560" fill="url(#al-wall)"/>
+      <ellipse cx="600" cy="260" rx="680" ry="390" fill="url(#al-light-morning)"/>
+      <ellipse cx="600" cy="265" rx="480" ry="260" fill="url(#al-core-morning)"/>
+      <path d="M0 465H1200V560H0Z" fill="url(#al-desk)"/>
+      <ellipse cx="600" cy="466" rx="570" ry="82" fill="url(#al-light-morning)"/>
+      <path d="M0 465H1200" stroke="#aaaeb8" stroke-opacity=".3" stroke-width="2"/>
+    </g>
+    <g class="al-layer al-glow al-s5">
+      <rect width="1200" height="560" fill="url(#al-wall)"/>
+      <ellipse cx="600" cy="260" rx="680" ry="390" fill="url(#al-light-sunset)"/>
+      <ellipse cx="600" cy="265" rx="480" ry="260" fill="url(#al-core-sunset)"/>
+      <path d="M0 465H1200V560H0Z" fill="url(#al-desk)"/>
+      <ellipse cx="600" cy="466" rx="570" ry="82" fill="url(#al-light-sunset)"/>
+      <path d="M0 465H1200" stroke="#aaaeb8" stroke-opacity=".3" stroke-width="2"/>
+    </g>
+    <path d="M565 421H635L641 471Q644 478 657 480H678Q686 480 688 485H512Q514 480 522 480H543Q556 478 559 471Z" fill="#090e16"/>
+    <path d="M566 423H634L637 465H563Z" fill="#303847"/>
+    <path d="M523 482H677" stroke="#6c7180" stroke-opacity=".35"/>
+    <g class="al-layer al-glow al-s0">
+      <rect x="282" y="90" width="636" height="352" rx="12" fill="#090d14" stroke="#ff9d59" stroke-opacity=".85" stroke-width="2"/>
+      <rect x="286" y="94" width="628" height="344" rx="9" fill="#323a47"/>
+      <rect x="291" y="99" width="618" height="334" rx="6" fill="#090d14"/>
+    </g>
+    <g class="al-layer al-glow al-s1">
+      <rect x="282" y="90" width="636" height="352" rx="12" fill="#090d14" stroke="#b282ef" stroke-opacity=".85" stroke-width="2"/>
+      <rect x="286" y="94" width="628" height="344" rx="9" fill="#323a47"/>
+      <rect x="291" y="99" width="618" height="334" rx="6" fill="#090d14"/>
+    </g>
+    <g class="al-layer al-glow al-s2">
+      <rect x="282" y="90" width="636" height="352" rx="12" fill="#090d14" stroke="#668cff" stroke-opacity=".85" stroke-width="2"/>
+      <rect x="286" y="94" width="628" height="344" rx="9" fill="#323a47"/>
+      <rect x="291" y="99" width="618" height="334" rx="6" fill="#090d14"/>
+    </g>
+    <g class="al-layer al-glow al-s3">
+      <rect x="282" y="90" width="636" height="352" rx="12" fill="#090d14" stroke="#43dfc5" stroke-opacity=".85" stroke-width="2"/>
+      <rect x="286" y="94" width="628" height="344" rx="9" fill="#323a47"/>
+      <rect x="291" y="99" width="618" height="334" rx="6" fill="#090d14"/>
+    </g>
+    <g class="al-layer al-glow al-s4">
+      <rect x="282" y="90" width="636" height="352" rx="12" fill="#090d14" stroke="#8cdc98" stroke-opacity=".85" stroke-width="2"/>
+      <rect x="286" y="94" width="628" height="344" rx="9" fill="#323a47"/>
+      <rect x="291" y="99" width="618" height="334" rx="6" fill="#090d14"/>
+    </g>
+    <g class="al-layer al-glow al-s5">
+      <rect x="282" y="90" width="636" height="352" rx="12" fill="#090d14" stroke="#ff9d59" stroke-opacity=".85" stroke-width="2"/>
+      <rect x="286" y="94" width="628" height="344" rx="9" fill="#323a47"/>
+      <rect x="291" y="99" width="618" height="334" rx="6" fill="#090d14"/>
+    </g>
+    <g clip-path="url(#al-screen-clip)">
+      <g class="al-layer al-s0">
+        <rect x="297" y="105" width="606" height="322" fill="url(#al-sky-sunset)"/>
+        <circle class="al-drift" cx="694" cy="204" r="43" fill="#ffda9d" opacity=".88"/>
+        <path d="M297 326Q382 251 465 300T641 294T807 278T903 306V427H297Z" fill="#b34f65"/>
+        <path d="M297 366Q383 323 475 354T663 347T812 343T903 357V427H297Z" fill="#583654"/>
+        <path d="M297 404Q420 371 532 395T738 386T903 391V427H297Z" fill="#101b2c" opacity=".35"/>
+      </g>
+      <g class="al-layer al-s1">
+        <rect x="297" y="105" width="606" height="322" fill="url(#al-sky-dusk)"/>
+        <circle class="al-drift" cx="694" cy="204" r="43" fill="#ffd8ce" opacity=".88"/>
+        <path d="M297 326Q382 251 465 300T641 294T807 278T903 306V427H297Z" fill="#644d91"/>
+        <path d="M297 366Q383 323 475 354T663 347T812 343T903 357V427H297Z" fill="#292e5c"/>
+        <path d="M297 404Q420 371 532 395T738 386T903 391V427H297Z" fill="#101b2c" opacity=".35"/>
+      </g>
+      <g class="al-layer al-s2">
+        <rect x="297" y="105" width="606" height="322" fill="url(#al-sky-night)"/>
+        <circle class="al-drift" cx="694" cy="204" r="43" fill="#e8eaff" opacity=".88"/>
+        <path d="M297 326Q382 251 465 300T641 294T807 278T903 306V427H297Z" fill="#344b8a"/>
+        <path d="M297 366Q383 323 475 354T663 347T812 343T903 357V427H297Z" fill="#1b2b56"/>
+        <path d="M297 404Q420 371 532 395T738 386T903 391V427H297Z" fill="#101b2c" opacity=".35"/>
+      </g>
+      <g class="al-layer al-s3">
+        <rect x="297" y="105" width="606" height="322" fill="url(#al-sky-aurora)"/>
+        <circle class="al-drift" cx="694" cy="204" r="43" fill="#d9fff0" opacity=".88"/>
+        <path d="M297 326Q382 251 465 300T641 294T807 278T903 306V427H297Z" fill="#267b85"/>
+        <path d="M297 366Q383 323 475 354T663 347T812 343T903 357V427H297Z" fill="#16485e"/>
+        <path d="M297 404Q420 371 532 395T738 386T903 391V427H297Z" fill="#101b2c" opacity=".35"/>
+      </g>
+      <g class="al-layer al-s4">
+        <rect x="297" y="105" width="606" height="322" fill="url(#al-sky-morning)"/>
+        <circle class="al-drift" cx="694" cy="204" r="43" fill="#fff1bb" opacity=".88"/>
+        <path d="M297 326Q382 251 465 300T641 294T807 278T903 306V427H297Z" fill="#5a9c77"/>
+        <path d="M297 366Q383 323 475 354T663 347T812 343T903 357V427H297Z" fill="#2b655e"/>
+        <path d="M297 404Q420 371 532 395T738 386T903 391V427H297Z" fill="#101b2c" opacity=".35"/>
+      </g>
+      <g class="al-layer al-s5">
+        <rect x="297" y="105" width="606" height="322" fill="url(#al-sky-sunset)"/>
+        <circle class="al-drift" cx="694" cy="204" r="43" fill="#ffda9d" opacity=".88"/>
+        <path d="M297 326Q382 251 465 300T641 294T807 278T903 306V427H297Z" fill="#b34f65"/>
+        <path d="M297 366Q383 323 475 354T663 347T812 343T903 357V427H297Z" fill="#583654"/>
+        <path d="M297 404Q420 371 532 395T738 386T903 391V427H297Z" fill="#101b2c" opacity=".35"/>
+      </g>
+    </g>
+    <path d="M301 110H899" stroke="#fff" stroke-opacity=".12"/>
+    <circle cx="600" cy="435" r="1.5" fill="#8293a4"/>
+  </g>
+</svg>
