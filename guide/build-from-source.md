@@ -38,7 +38,7 @@ qmake6 ../plugin/OpenRGBHueBLEPlugin.pro
 make
 ```
 
-The separate build folder matters: the root Makefile is for the older Python bridge. Check that `make` finishes without an error and creates `libOpenRGBHueBLEPlugin.so` in the build folder.
+A separate build folder keeps generated files out of the source tree. Check that `make` finishes without an error and creates `libOpenRGBHueBLEPlugin.so` in the build folder.
 
 ## Install manually
 
@@ -85,7 +85,7 @@ For a plugin installed through OpenRGB, use the [main page uninstall steps](../R
 
 ## Repository layout and tests
 
-`plugin/` contains the native plugin, `src/` the Python bridge, and `tests/` the Python tests.
+`plugin/` contains the native plugin; `old/python-bridge/` contains the older Python bridge and its tests.
 
 Run the native worker tests:
 
@@ -93,9 +93,10 @@ Run the native worker tests:
 cd plugin/tools/worker-test && make -f build.mk worker-test && ./worker-test
 ```
 
-From the repository root, install pytest into the virtual environment and run the Python tests. See [Python bridge installation](python-bridge.md#install-the-python-bridge) to create the virtual environment.
+From the repository root, enter the older bridge directory, install pytest into its virtual environment and run the Python tests. See [Python bridge installation](../old/python-bridge/README.md#install-the-python-bridge) to create the virtual environment.
 
 ```bash
+cd old/python-bridge
 .venv/bin/python -m pip install pytest
-.venv/bin/python -m pytest -q
+PYTHONPATH=src .venv/bin/python -m pytest -q
 ```

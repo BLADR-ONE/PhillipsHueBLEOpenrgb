@@ -71,7 +71,7 @@ I only own model 440400982842, so I can't test any others. If you try another bu
 - [Ambient light](guide/ambient-light.md) — match the light to your screen.
 - [Build from source](guide/build-from-source.md) — build, install and test the plugin.
 - [How it works](guide/how-it-works.md) — learn about colour updates and speed.
-- [Python bridge](guide/python-bridge.md) — use the older optional bridge.
+- [Older Python bridge](old/python-bridge/README.md) — kept for reference.
 
 ## Licence
 

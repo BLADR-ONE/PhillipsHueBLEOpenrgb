@@ -1,10 +1,12 @@
-[Main page](../README.md) · [Guide index](README.md)
+This is the older Python bridge, kept for reference. The [plugin](../../README.md) replaces it; new users should use the plugin.
+
+[Main page](../../README.md) · [Guide index](../../guide/README.md)
 
 # Python bridge (optional, older)
 
 The bridge worked with a real bulb on Linux before OpenRGB 1.1; it has not been retested with 1.1. It mirrors another OpenRGB device or zone instead of adding the bulb as a device.
 
-The bridge requires Python 3.11 or later, Git, and OpenRGB with its SDK server enabled, as well as the [Linux Bluetooth and bulb requirements](../README.md#will-it-work-for-me). Disable the native plugin and close other programs controlling the bulb before using the bridge.
+The bridge requires Python 3.11 or later, Git, and OpenRGB with its SDK server enabled, as well as the [Linux Bluetooth and bulb requirements](../../README.md#will-it-work-for-me). Disable the native plugin and close other programs controlling the bulb before using the bridge.
 
 ## Install the Python bridge
 
@@ -12,12 +14,12 @@ In a Linux shell, run:
 
 ```bash
 git clone https://github.com/BLADR-ONE/PhillipsHueBLEOpenrgb.git
-cd PhillipsHueBLEOpenrgb
+cd PhillipsHueBLEOpenrgb/old/python-bridge
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
 ```
 
-The examples below use the virtual environment directly and run from the repository directory.
+The examples below use the virtual environment directly and run from the `old/python-bridge` directory.
 
 ## Find and inspect the bulb
 

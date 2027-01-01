@@ -2,7 +2,7 @@
 #pragma once
 
 // sRGB -> CIE 1931 xy + Hue brightness.
-// Direct port of rgb_to_target() in src/hue_openrgb/sync.py, which was
+// Direct port of rgb_to_target() in old/python-bridge/src/hue_openrgb/sync.py, which was
 // validated against real hardware. Contains no OpenRGB and no Qt types.
 
 struct HueTarget

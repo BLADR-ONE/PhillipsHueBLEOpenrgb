@@ -15,4 +15,4 @@
 ## Learn more or use the older bridge
 
 - [How it works](how-it-works.md): colour updates and measured speeds.
-- [Python bridge](python-bridge.md): set up the older bridge and troubleshoot it.
+- [Python bridge](../old/python-bridge/README.md): set up the older bridge and troubleshoot it.
