@@ -36,7 +36,7 @@ OpenRGBPluginInfo OpenRGBHueBLEPlugin::GetPluginInfo()
     OpenRGBPluginInfo info{};
     info.Name = "Hue BLE";
     info.Description = "Philips Hue Bluetooth bulb";
-    info.Version = "0.1.0";
+    info.Version = "1.0.0";
     info.Commit = "";
     info.URL = "https://github.com/BLADR-ONE/PhillipsHueBLEOpenrgb";
     info.Icon = QImage();

@@ -4,7 +4,7 @@
 
 Control a Bluetooth Philips Hue bulb from [OpenRGB](https://openrgb.org). No Hue Bridge needed.
 
-![OpenRGB 1.1](https://img.shields.io/badge/OpenRGB-1.1-blue) ![Linux](https://img.shields.io/badge/platform-Linux-blue) ![Licence GPL-2.0-or-later](https://img.shields.io/badge/licence-GPL--2.0--or--later-blue) ![Status 1.0 release candidate](https://img.shields.io/badge/status-1.0%20release%20candidate-blue)
+![OpenRGB 1.1](https://img.shields.io/badge/OpenRGB-1.1-blue) ![Linux](https://img.shields.io/badge/platform-Linux-blue) ![Licence GPL-2.0-or-later](https://img.shields.io/badge/licence-GPL--2.0--or--later-blue) ![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-blue)
 
 <img src="assets/ambient-light.svg" width="820" alt="Animation: the light behind a monitor follows the colours on the screen">
 
