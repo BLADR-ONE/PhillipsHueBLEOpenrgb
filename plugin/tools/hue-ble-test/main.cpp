@@ -168,7 +168,7 @@ namespace
             return finish(false);
         }
 
-        bool applied = device.setColour(x, y, brightness, 0, stop);
+        bool applied = device.setColour(x, y, brightness, 0, stop, true);
         device.disconnectFromBulb();
 
         return finish(applied);
@@ -203,7 +203,7 @@ namespace
             return finish(false);
         }
 
-        bool applied = device.setPower(state == "on", stop);
+        bool applied = device.setPower(state == "on", stop, true);
         device.disconnectFromBulb();
 
         return finish(applied);
@@ -252,7 +252,7 @@ namespace
 
             QElapsedTimer writeTimer;
             writeTimer.start();
-            bool applied = device.setColour(x, 0.33, 128, 0, stop);
+            bool applied = device.setColour(x, 0.33, 128, 0, stop, true);
             qint64 elapsed = writeTimer.elapsed();
 
             out() << "write " << i << ": " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
@@ -400,8 +400,8 @@ namespace
         {
             QElapsedTimer writeTimer;
             writeTimer.start();
-            bool applied = (i % 2 == 0) ? device.setColour(x1, y1, brightness, 0, stop)
-                                        : device.setColour(x2, y2, brightness, 0, stop);
+            bool applied = (i % 2 == 0) ? device.setColour(x1, y1, brightness, 0, stop, true)
+                                        : device.setColour(x2, y2, brightness, 0, stop, true);
             qint64 elapsed = writeTimer.elapsed();
 
             out() << "alt " << i << ": " << (i % 2 == 0 ? "A" : "B") << " " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";
@@ -503,7 +503,7 @@ namespace
             QElapsedTimer writeTimer;
             writeTimer.start();
             bool applied = (i % 2 == 0) ? device.setTemperature(mireds, brightness, 0, stop)
-                                        : device.setColour(x, y, brightness, 0, stop);
+                                        : device.setColour(x, y, brightness, 0, stop, true);
             qint64 elapsed = writeTimer.elapsed();
 
             out() << "alt " << i << ": " << (i % 2 == 0 ? "CT" : "XY") << " " << elapsed << " ms" << (applied ? "" : "  FAILED") << "\n";

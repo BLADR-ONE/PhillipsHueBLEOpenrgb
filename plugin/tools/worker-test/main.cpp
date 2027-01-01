@@ -26,6 +26,7 @@ struct Attempt
     HueState          state;
     Clock::time_point start;
     Clock::time_point end;
+    bool              confirm;
 };
 
 struct Fake
@@ -41,6 +42,7 @@ struct Fake
     std::atomic<unsigned int> step{0};
     std::atomic<bool>       led_colour{true};
     std::atomic<bool>       fail{false};
+    std::atomic<bool>       can_stream{false};
     std::atomic<bool>       link{true};
     std::atomic<bool>       send_connects{false};   // a send brings the link up
     std::atomic<int>        checks{0};
@@ -74,7 +76,9 @@ public:
         ++fake.destructions;
     }
 
-    bool send(const HueState& state, const std::atomic<bool>& stop) override
+    bool canStream(const HueState&) const override { return fake.can_stream; }
+
+    bool send(const HueState& state, const std::atomic<bool>& stop, bool confirm) override
     {
         const Clock::time_point start  = Clock::now();
         if(fake.send_connects.load())
@@ -85,7 +89,7 @@ public:
         fake.seenOnThread();
         {
             std::lock_guard<std::mutex> lock(fake.mutex);
-            fake.attempts.push_back({state, start, {}});
+            fake.attempts.push_back({state, start, {}, confirm});
         }
         fake.changed.notify_all();
 
@@ -840,6 +844,118 @@ static void idleChecksAndStop()
     check("stop during slow connected check", checking && since(start) < 1000, since(start));
 }
 
+static void streamRate()
+{
+    Fake f; f.send_ms = 0; f.can_stream = true;
+    HueWorker w = makeWorker(f); w.start();
+    for(int i = 0; i < 200; ++i)
+    {
+        colour(f, w, i % 255);
+        std::this_thread::sleep_for(10ms);
+    }
+    bool ok;
+    {
+        std::unique_lock<std::mutex> lock(f.mutex);
+        ok = f.changed.wait_for(lock, 2s, [&] { return !f.attempts.empty() && f.attempts.back().state.r == 199 && f.attempts.back().confirm; });
+    }
+    auto a = snapshot(f);
+    const auto before = a.size();
+    std::this_thread::sleep_for(200ms);
+    a = snapshot(f);
+    bool spacing = true, fast = a.size() > 2 && a.front().confirm;
+    for(std::size_t i = 1; i < a.size(); ++i)
+    {
+        spacing = spacing && a[i].start - a[i-1].start >= (a[i-1].confirm ? 50ms : 25ms);
+        if(i + 1 < a.size()) fast = fast && !a[i].confirm;
+    }
+    const auto quiet = a.size() > 1 ? ms(a.back().start - a[a.size()-2].start) : 0;
+    check("stream exceeds 25 sends per second", a.size() > 52, a.size());
+    check("stream spacing and fast writes", ok && spacing && fast, 0);
+    check("last colour confirmed after quiet", ok && a.back().confirm && a.back().state.r == 199 && quiet >= 500 && quiet <= 650 && a.size() == before, quiet);
+}
+
+static void streamSingle()
+{
+    Fake f; f.send_ms = 0; f.can_stream = true;
+    HueWorker w = makeWorker(f); w.start(); colour(f, w, 9);
+    bool ok = waitCount(f, 1, 1s); std::this_thread::sleep_for(750ms);
+    const auto a = snapshot(f);
+    check("single click confirmed once", ok && a.size() == 1 && a[0].confirm, a.size());
+}
+
+static void streamDisabled()
+{
+    Fake f; f.send_ms = 0;
+    HueWorker w = makeWorker(f); w.start();
+    for(int i = 0; i < 50; ++i) { colour(f, w, i); std::this_thread::sleep_for(10ms); }
+    std::this_thread::sleep_for(200ms);
+    const auto a = snapshot(f); bool ok = a.size() > 2;
+    for(std::size_t i = 0; i < a.size(); ++i)
+        ok = ok && a[i].confirm && (!i || a[i].start - a[i-1].start >= 50ms);
+    check("non-streaming sends confirmed and spaced", ok, a.size());
+}
+
+static void streamLoss()
+{
+    for(bool confirmed : {false, true})
+    {
+        Fake f; f.send_ms = 0; f.can_stream = true;
+        HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+        bool ok = waitCount(f, 1, 1s); colour(f, w, 2);
+        ok = ok && waitCount(f, 2, 1s);
+        if(confirmed) ok = ok && waitCount(f, 3, 1s);
+        f.link = false; w.notify(Event::ModeApplied);
+        if(!confirmed) ok = ok && waitCount(f, 3, 1s);
+        else std::this_thread::sleep_for(200ms);
+        f.link = true;
+        if(confirmed)
+        {
+            std::this_thread::sleep_for(1400ms);
+            check("loss after confirmation waits", ok && snapshot(f).size() == 3, 0);
+        }
+        else
+        {
+            ok = ok && waitCount(f, 4, 3s);
+            auto a = snapshot(f);
+            check("loss before confirmation retries without event", ok && a.back().state.r == 2 && a.back().confirm, 0);
+        }
+    }
+}
+
+static void streamFinish()
+{
+    for(bool change : {false, true})
+    {
+    Fake f; f.send_ms = 0; f.can_stream = true;
+    HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+    bool ok = waitCount(f, 1, 1s); colour(f, w, 2);
+    ok = ok && waitCount(f, 2, 1s);
+    const auto start = Clock::now(); if(change) colour(f, w, 3); w.requestFinish();
+    w.waitFinished(Clock::now() + 1s);
+    auto a = snapshot(f);
+    check(change ? "finish confirms changed colour promptly" : "finish confirms unconfirmed colour promptly", ok && a.size() == 3 && a.back().confirm && a.back().state.r == (change ? 3 : 2) && since(start) < 500 && a.back().start - a[1].start >= 25ms, since(start));
+    }
+}
+
+static void streamFailure()
+{
+    Fake f; f.send_ms = 0; f.can_stream = true;
+    HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+    bool ok = waitCount(f, 1, 1s); f.fail = true; colour(f, w, 2);
+    ok = ok && waitCount(f, 2, 1s); std::this_thread::sleep_for(50ms); f.fail = false;
+    ok = ok && waitCount(f, 3, 2s); auto a = snapshot(f);
+    check("failed fast send retries confirmed after 1s", ok && !a[1].confirm && a[2].confirm && a[2].start - a[1].end >= 1s, ok ? pause(a, 2) : 0);
+}
+
+static void streamBlack()
+{
+    Fake f; f.send_ms = 0; f.can_stream = true;
+    HueWorker w = makeWorker(f); w.start(); colour(f, w, 1);
+    bool ok = waitCount(f, 1, 1s); colour(f, w, 0);
+    ok = ok && waitCount(f, 3, 2s); auto a = snapshot(f);
+    check("stream ending in black is confirmed", ok && !a[1].confirm && a[2].confirm && a[2].state.r == 0, 0);
+}
+
 int main(int argc, char** argv)
 {
     const struct
@@ -848,6 +964,13 @@ int main(int argc, char** argv)
         void (*run)();
     } tests[] =
     {
+        {"stream-rate",       streamRate},
+        {"stream-single",     streamSingle},
+        {"stream-disabled",   streamDisabled},
+        {"stream-loss",       streamLoss},
+        {"stream-finish",     streamFinish},
+        {"stream-failure",    streamFailure},
+        {"stream-black",      streamBlack},
         {"modes-steps",       modesAndSteps},
         {"step-loss",         stepLoss},
         {"failed-step-loss",  failedStepThenLoss},

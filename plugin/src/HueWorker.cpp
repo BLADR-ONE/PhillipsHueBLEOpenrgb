@@ -21,6 +21,8 @@ namespace
 {
     constexpr auto POLL_INTERVAL = 250ms;
     constexpr auto SEND_SPACING  = 50ms;
+    constexpr auto FAST_SPACING = 25ms;
+    constexpr auto CONFIRM_DELAY = 500ms;
     constexpr auto CHANGED_WAIT  = 2s;
     constexpr auto CHECK_INTERVAL = 2s;
     constexpr std::chrono::seconds RETRY_WAITS[] = {1s, 2s, 4s, 8s, 16s, 30s};
@@ -102,10 +104,12 @@ void HueWorker::run()
     HueState          delivered;                                // last choice the bulb showed
     bool              has_delivered = false;
     bool              is_known    = false;
+    bool              unconfirmed = false;
     std::size_t       retry_index = 0;
     Clock::time_point next_try    = Clock::time_point::min();   // min = not retrying
     Clock::time_point next_start  = Clock::time_point::min();
     Clock::time_point last_check  = Clock::time_point::min();
+    Clock::time_point last_success_start = Clock::time_point::min();
     unsigned long long handled_events = 0;
     unsigned long long handled_colours = 0;
     bool was_connected = false;
@@ -145,7 +149,7 @@ void HueWorker::run()
             last_wanted = wanted;
         }
 
-        bool pending = allowed && !waiting && (!is_known || (finish_now ? !wanted.sameChoice(known) : wanted != known));
+        bool pending = allowed && !waiting && (!is_known || (finish_now ? !wanted.sameChoice(known) || unconfirmed : wanted != known || (unconfirmed && now >= last_success_start + CONFIRM_DELAY)));
         const bool ready = pending && (finish_now || now >= next_try) && now >= next_start;
         if(ready && !sender && !finish_now && !stop.load()) sender = create();
         if(sender && !stop.load() && (finish_now || new_event || ready || last_check == Clock::time_point::min() || now - last_check >= CHECK_INTERVAL))
@@ -163,7 +167,7 @@ void HueWorker::run()
             }
             was_connected = connected;
             now = Clock::now();
-            pending = allowed && !waiting && (!is_known || (finish_now ? !wanted.sameChoice(known) : wanted != known));
+            pending = allowed && !waiting && (!is_known || (finish_now ? !wanted.sameChoice(known) || unconfirmed : wanted != known || (unconfirmed && now >= last_success_start + CONFIRM_DELAY)));
         }
 
         {
@@ -184,16 +188,21 @@ void HueWorker::run()
 
         if(pending && (finish_now || now >= next_try) && now >= next_start && !stop.load())
         {
+            const auto start = Clock::now();
+            const bool confirm = !sender || finish_now || !is_known || !sender->canStream(wanted) ||
+                                 start - last_success_start >= 1s || (unconfirmed && wanted == known);
             is_known = false;
             if(!wanted.sameChoice(delivered)) has_delivered = false;
-            next_start = Clock::now() + SEND_SPACING;
+            next_start = start + (confirm ? SEND_SPACING : FAST_SPACING);
 
-            if(sender && !stop.load() && sender->send(wanted, stop))
+            if(sender && !stop.load() && sender->send(wanted, stop, confirm))
             {
                 known       = wanted;
                 is_known    = true;
-                delivered     = wanted;
-                has_delivered = true;
+                unconfirmed = !confirm;
+                last_success_start = start;
+                if(confirm) delivered = wanted;
+                has_delivered = confirm;
                 was_connected = true;
                 retry_index = 0;
                 next_try    = Clock::time_point::min();
@@ -211,6 +220,8 @@ void HueWorker::run()
         }
 
         Clock::time_point deadline = now + POLL_INTERVAL;
+        if(allowed && !waiting && is_known && unconfirmed && wanted == known)
+            deadline = std::min(deadline, last_success_start + CONFIRM_DELAY);
         if(pending)
         {
             deadline = std::min(deadline, finish_now ? next_start : std::max(next_try, next_start));

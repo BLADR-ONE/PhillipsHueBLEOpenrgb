@@ -45,7 +45,8 @@ public:
     virtual ~HueSender() = default;
 
     // Must return soon after stop is set.
-    virtual bool send(const HueState& state, const std::atomic<bool>& stop) = 0;
+    virtual bool send(const HueState& state, const std::atomic<bool>& stop, bool confirm) = 0;
+    virtual bool canStream(const HueState&) const { return false; }
     // Reports only; never connects, and returns soon after stop is set.
     virtual bool connected(const std::atomic<bool>& stop) { (void)stop; return true; }
 };

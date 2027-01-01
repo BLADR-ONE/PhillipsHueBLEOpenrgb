@@ -46,13 +46,17 @@ public:
             api->LogEntry(__FILE__, __LINE__, LL_WARNING, "[HueBLE] %s", text.toUtf8().constData());
         }, Qt::DirectConnection);
     }
-    bool send(const HueState& state, const std::atomic<bool>& stop) override
+    bool canStream(const HueState& state) const override
+    {
+        return state.mode == 0 || (state.mode == 1 && fadeTime(state.speed) <= 5);
+    }
+    bool send(const HueState& state, const std::atomic<bool>& stop, bool confirm) override
     {
         const QByteArray id = device.redactedId().toUtf8();
-        const int level = state.step > 0 ? LL_DEBUG : LL_INFO;
+        const int level = !confirm || state.step > 0 ? LL_DEBUG : LL_INFO;
         HueTarget target = RGBToHueTarget(state.r, state.g, state.b);
         if(state.mode <= 1)
-            api->LogEntry(__FILE__, __LINE__, LL_INFO, "[HueBLE] %s send start RGB %u %u %u%s xy %.6f %.6f brightness %d", id.constData(), static_cast<unsigned int>(state.r), static_cast<unsigned int>(state.g), static_cast<unsigned int>(state.b), target.off ? " off" : "", target.x, target.y, target.brightness);
+            api->LogEntry(__FILE__, __LINE__, level, "[HueBLE] %s send start RGB %u %u %u%s xy %.6f %.6f brightness %d", id.constData(), static_cast<unsigned int>(state.r), static_cast<unsigned int>(state.g), static_cast<unsigned int>(state.b), target.off ? " off" : "", target.x, target.y, target.brightness);
         else if(specs[state.mode].color_mode == MODE_COLORS_MODE_SPECIFIC)
             api->LogEntry(__FILE__, __LINE__, level, "[HueBLE] %s send start %s speed %d brightness %d step %u RGB %u %u %u", id.constData(), specs[state.mode].name, state.speed, state.brightness, state.step, static_cast<unsigned int>(state.r), static_cast<unsigned int>(state.g), static_cast<unsigned int>(state.b));
         else
@@ -65,7 +69,7 @@ public:
             static const unsigned char colours[6][3] = {{255,0,0},{255,255,0},{0,255,0},{0,255,255},{0,0,255},{255,0,255}};
             const auto& c = colours[state.step % 6];
             target = RGBToHueTarget(c[0], c[1], c[2]);
-            sent = device.setColour(target.x, target.y, state.brightness, state.speed, stop);
+            sent = device.setColour(target.x, target.y, state.brightness, state.speed, stop, confirm);
         }
         else if(state.mode == 5 || state.mode == 6)
             sent = device.setWhiteEffect(specs[state.mode].effect, 128, state.speed, state.brightness, stop);
@@ -75,13 +79,13 @@ public:
             sent = device.setEffect(specs[state.mode].effect, state.speed, target.x, target.y, state.brightness, stop);
         }
         else if(target.off)
-            sent = device.setPower(false, stop);
+            sent = device.setPower(false, stop, confirm);
         else
         {
             int brightness = target.brightness;
             if(state.mode == 3 && state.step % 2) brightness = std::max(1, brightness * 5 / 100);
             const int fade = state.mode == 1 ? fadeTime(state.speed) : (state.mode == 3 ? state.speed : 0);
-            sent = device.setColour(target.x, target.y, brightness, fade, stop);
+            sent = device.setColour(target.x, target.y, brightness, fade, stop, confirm);
         }
         api->LogEntry(__FILE__, __LINE__, sent && !stop.load() ? level : LL_INFO, "[HueBLE] %s send result: %s", id.constData(), stop.load() ? "stopped" : (sent ? "sent" : "failed"));
         return sent;

@@ -186,20 +186,23 @@ QString HueBLEDevice::redactedId(const DevicePath& path)
     return "bulb-" + QString(QCryptographicHash::hash(path.value().toUtf8(), QCryptographicHash::Sha256).toHex().left(4));
 }
 
-bool HueBLEDevice::isConnected(const std::atomic<bool>& stop) const
+bool HueBLEDevice::isConnected(const std::atomic<bool>& stop)
 {
-    if (!busAvailable() || stop.load()) return false;
+    if (!busAvailable() || stop.load()) { m_characteristicPath.clear(); return false; }
     const QVariant value = getProperty(m_devicePath, "org.bluez.Device1", "Connected", stop);
-    return !stop.load() && value.isValid() && value.toBool();
+    const bool connected = !stop.load() && value.isValid() && value.toBool();
+    if (!connected) m_characteristicPath.clear();
+    return connected;
 }
 
 bool HueBLEDevice::connectToBulb(const std::atomic<bool>& stop)
 {
     if (!busAvailable() || stop.load()) return false;
     QVariant connected = getProperty(m_devicePath, "org.bluez.Device1", "Connected", stop);
-    if (!connected.isValid() || stop.load()) return false;
+    if (!connected.isValid() || stop.load()) { m_characteristicPath.clear(); return false; }
     if (!connected.toBool())
     {
+        m_characteristicPath.clear();
         QDBusMessage msg = QDBusMessage::createMethodCall("org.bluez", m_devicePath, "org.bluez.Device1", "Connect");
         // Set before the answer: after a stop, Connect can still succeed in BlueZ
         m_shouldDisconnect = true;
@@ -227,12 +230,13 @@ bool HueBLEDevice::connectToBulb(const std::atomic<bool>& stop)
 
 void HueBLEDevice::disconnectFromBulb()
 {
+    m_characteristicPath.clear();
     QDBusMessage msg = QDBusMessage::createMethodCall("org.bluez", m_devicePath, "org.bluez.Device1", "Disconnect");
     QDBusConnection::systemBus().send(msg);
     m_shouldDisconnect = false;
 }
 
-bool HueBLEDevice::setColour(double x, double y, int brightness, int fade_ds, const std::atomic<bool>& stop)
+bool HueBLEDevice::setColour(double x, double y, int brightness, int fade_ds, const std::atomic<bool>& stop, bool confirm)
 {
     // NaN compares false against every operand, so the clamps below cannot
     // reject it; it has to be rejected before them.
@@ -279,7 +283,7 @@ bool HueBLEDevice::setColour(double x, double y, int brightness, int fade_ds, co
     frame.append(static_cast<char>((y16 >> 8) & 0xFF));            // y high byte
     frame.append(transitionTime(fade_ds));
 
-    return writeCharacteristic(EFFECTS_UUID, frame, stop);
+    return writeCharacteristic(EFFECTS_UUID, frame, stop, confirm);
 }
 
 // Colour temperature is a DIFFERENT mode from xy colour, not a colour value:
@@ -359,63 +363,68 @@ bool HueBLEDevice::setWhiteEffect(int effectId, int speed, int mireds, int brigh
     return writeCharacteristic(EFFECTS_UUID, frame, stop);
 }
 
-bool HueBLEDevice::setPower(bool on, const std::atomic<bool>& stop)
+bool HueBLEDevice::setPower(bool on, const std::atomic<bool>& stop, bool confirm)
 {
     QByteArray frame = QByteArray::fromHex("0101");               // ONOFF command ID + length
     frame.append(static_cast<char>(on ? 0x01 : 0x00));
     frame.append(transitionTime(0));
 
-    return writeCharacteristic(EFFECTS_UUID, frame, stop);
+    return writeCharacteristic(EFFECTS_UUID, frame, stop, confirm);
 }
 
-bool HueBLEDevice::writeCharacteristic(const QString& uuid, const QByteArray& frame, const std::atomic<bool>& stop)
+bool HueBLEDevice::writeCharacteristic(const QString& uuid, const QByteArray& frame, const std::atomic<bool>& stop, bool confirm)
 {
-    if (!connectToBulb(stop)) return false;
+    if (!connectToBulb(stop)) { m_characteristicPath.clear(); return false; }
 
-    QMap<QDBusObjectPath, QMap<QString, QVariantMap>> objects;
-    if (!fetchManagedObjects(&objects, stop))
+    if (m_characteristicPath.isEmpty())
     {
-        emit errorOccurred(QString("%1: GetManagedObjects failed").arg(redactedId()));
-        return false;
-    }
+        QMap<QDBusObjectPath, QMap<QString, QVariantMap>> objects;
+        if (!fetchManagedObjects(&objects, stop))
+        {
+            emit errorOccurred(QString("%1: GetManagedObjects failed").arg(redactedId()));
+            return false;
+        }
 
-    QString charPath;
-    QString wanted = uuid.toLower();
-    for (QMap<QDBusObjectPath, QMap<QString, QVariantMap>>::const_iterator it = objects.constBegin();
-         it != objects.constEnd(); ++it)
-    {
-        if (!it.key().path().startsWith(m_devicePath + "/"))
+        QString charPath;
+        QString wanted = uuid.toLower();
+        for (QMap<QDBusObjectPath, QMap<QString, QVariantMap>>::const_iterator it = objects.constBegin();
+             it != objects.constEnd(); ++it)
         {
-            continue;
+            if (!it.key().path().startsWith(m_devicePath + "/"))
+            {
+                continue;
+            }
+            const QMap<QString, QVariantMap>& interfaces = it.value();
+            if (!interfaces.contains("org.bluez.GattCharacteristic1"))
+            {
+                continue;
+            }
+            QVariantMap charProps = interfaces.value("org.bluez.GattCharacteristic1");
+            if (charProps.value("UUID").toString().toLower() == wanted)
+            {
+                charPath = it.key().path();
+                break;
+            }
         }
-        const QMap<QString, QVariantMap>& interfaces = it.value();
-        if (!interfaces.contains("org.bluez.GattCharacteristic1"))
-        {
-            continue;
-        }
-        QVariantMap charProps = interfaces.value("org.bluez.GattCharacteristic1");
-        if (charProps.value("UUID").toString().toLower() == wanted)
-        {
-            charPath = it.key().path();
-            break;
-        }
-    }
 
-    if (charPath.isEmpty())
-    {
-        emit errorOccurred(QString("%1: characteristic %2 not found").arg(redactedId(), uuid));
-        return false;
+        if (charPath.isEmpty())
+        {
+            emit errorOccurred(QString("%1: characteristic %2 not found").arg(redactedId(), uuid));
+            return false;
+        }
+        m_characteristicPath = charPath;
     }
 
     QVariantMap options;
-    options["type"] = QString("request");   // write WITH response — required
+    options["type"] = QString(confirm ? "request" : "command");
     if (stop.load()) return false;
-    QDBusMessage msg = QDBusMessage::createMethodCall("org.bluez", charPath, "org.bluez.GattCharacteristic1", "WriteValue");
+    QDBusMessage msg = QDBusMessage::createMethodCall("org.bluez", m_characteristicPath, "org.bluez.GattCharacteristic1", "WriteValue");
     msg << QVariant::fromValue(frame) << options;
     QDBusMessage reply = call(msg, 5000, stop);
     QString errorName = errorMessageName(reply);
     if (!errorName.isEmpty())
     {
+        m_characteristicPath.clear();
         emit errorOccurred(QString("%1: WriteValue failed: %2").arg(redactedId(), errorName));
         return false;
     }
