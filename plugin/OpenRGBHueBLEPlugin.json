@@ -2,7 +2,7 @@
     "Id": "OpenRGBHueBLEPlugin",
     "OpenRGBPluginAPIVersion": 5,
     "Name": "Hue BLE",
-    "VersionStr": "0.1.0",
+    "VersionStr": "1.0.0-rc1",
     "Url": "https://github.com/BLADR-ONE/PhillipsHueBLEOpenrgb",
     "Commit": ""
 }

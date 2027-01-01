@@ -1,0 +1,121 @@
+name: Build Linux plugin
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'plugin/**'
+      - '.github/workflows/build.yml'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates build-essential qt6-base-dev qmake6 binutils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build plugin
+        run: |
+          mkdir build
+          cd build
+          qmake6 ../plugin/OpenRGBHueBLEPlugin.pro
+          make -j"$(nproc)"
+          strip --strip-unneeded libOpenRGBHueBLEPlugin.so
+      - name: Check ABI and dependencies
+        working-directory: build
+        run: |
+          set -euo pipefail
+          objdump -T libOpenRGBHueBLEPlugin.so > symbols.txt
+          for spec in GLIBC:2.36 GLIBCXX:3.4.30 Qt:6.4.999999; do
+            prefix=${spec%:*}
+            max=${spec#*:}
+            versions=$(grep -oE "${prefix}_[0-9]+(\.[0-9]+)+" symbols.txt | sort -Vu || true)
+            printf '%s versions:\n%s\n' "$prefix" "$versions"
+            while read -r version; do
+              [[ -z $version ]] && continue
+              number=${version#*_}
+              if [[ $(printf '%s\n%s\n' "$max" "$number" | sort -V | tail -n 1) != "$max" ]]; then
+                echo "Unsupported symbol version: $version (maximum $max)" >&2
+                exit 1
+              fi
+            done <<< "$versions"
+          done
+          ldd libOpenRGBHueBLEPlugin.so | tee dependencies.txt
+          if grep -q 'not found' dependencies.txt; then exit 1; fi
+          sha256sum libOpenRGBHueBLEPlugin.so > SHA256SUMS
+      - name: Worker tests
+        working-directory: plugin/tools/worker-test
+        run: |
+          make -f build.mk worker-test
+          ./worker-test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-x86_64-plugin
+          path: |
+            build/libOpenRGBHueBLEPlugin.so
+            build/SHA256SUMS
+          if-no-files-found: error
+
+  load:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:13', 'ubuntu:24.04', 'fedora:latest', 'archlinux:latest']
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Qt and probe build tools
+        run: |
+          case "${{ matrix.image }}" in
+            debian:*|ubuntu:*)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends ca-certificates g++ pkg-config qt6-base-dev
+              ;;
+            fedora:*) dnf install -y ca-certificates gcc-c++ pkgconf-pkg-config qt6-qtbase-devel ;;
+            archlinux:*) pacman -Syu --noconfirm --needed ca-certificates gcc pkgconf qt6-base ;;
+          esac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-x86_64-plugin
+      - name: Verify and load plugin
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          cat > probe.cpp <<'EOF'
+          #include <QCoreApplication>
+          #include <QDebug>
+          #include <QJsonObject>
+          #include <QPluginLoader>
+          int main(int argc, char **argv) {
+              QCoreApplication app(argc, argv);
+              if (argc != 2) return 2;
+              QPluginLoader loader(QString::fromLocal8Bit(argv[1]));
+              if (!loader.load()) { qCritical() << loader.errorString(); return 1; }
+              const auto metadata = loader.metaData().value("MetaData").toObject();
+              qInfo() << metadata;
+              if (metadata.value("OpenRGBPluginAPIVersion").toInt(-1) != 5) return 1;
+              return 0;
+          }
+          EOF
+          g++ -std=c++17 -fPIC probe.cpp -o probe $(pkg-config --cflags --libs Qt6Core)
+          QT_QPA_PLATFORM=offscreen ./probe "$PWD/libOpenRGBHueBLEPlugin.so"
